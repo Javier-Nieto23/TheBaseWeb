@@ -3,6 +3,8 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 const mercadoPagoApiUrl = 'https://api.mercadopago.com'
 const banxicoApiUrl = 'https://www.banxico.org.mx/SieAPIRest/service/v1/series/SF43718/datos/oportuno'
 const reservationDurationMs = 30 * 60 * 1000
+const oneDollarInCents = 100
+const underOneDollarPriceInMxnCents = 1000
 const orderIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const paymentIdPattern = /^\d{1,32}$/
 
@@ -186,7 +188,9 @@ export class Payments {
           throw new PaymentError(409, 'El precio o las existencias de un artículo cambiaron. Actualiza el carrito.')
         }
 
-        const unitMxnCents = Math.round((unitUsdCents / 100) * exchangeRate.rate * 100)
+        const unitMxnCents = unitUsdCents < oneDollarInCents
+          ? underOneDollarPriceInMxnCents
+          : Math.round((unitUsdCents / 100) * exchangeRate.rate * 100)
         const lineUsdCents = unitUsdCents * quantity
         const lineMxnCents = unitMxnCents * quantity
         if (

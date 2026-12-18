@@ -238,7 +238,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               )}
               {paymentNotice && <p className="cart-payment-notice" role="status">{paymentNotice}</p>}
               <p className="cart-summary-note">
-                Precios en USD. El pago se procesa en MXN usando el tipo de cambio vigente de Banxico.
+                Precios en USD. Las cartas menores a $1 USD se cobran a $10 MXN por unidad; las demás se convierten con el tipo de cambio de Banxico.
               </p>
             </aside>
           </div>

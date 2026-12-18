@@ -139,6 +139,63 @@ test('checkout uses the foil price and records the inventory foil flag', async (
   assert.equal(orderItemInsert.values[6], true)
 })
 
+test('checkout charges 10 MXN per unit below 1 USD and converts prices from 1 USD', async () => {
+  const pool = makePool({
+    inventoryRows: [
+      {
+        id: '42',
+        name: 'Under one dollar',
+        card_name: 'Under one dollar',
+        market_price: '0.99',
+        foil_price: null,
+        foil: false,
+        quantity: 3,
+      },
+      {
+        id: '43',
+        name: 'Exactly one dollar',
+        card_name: 'Exactly one dollar',
+        market_price: '1.00',
+        foil_price: null,
+        foil: false,
+        quantity: 3,
+      },
+    ],
+  })
+  const providerCalls = []
+  const payments = new Payments({
+    pool,
+    accessToken: 'test-access-token',
+    banxicoToken: 'test-banxico-token',
+    fetchImplementation: async (url, options) => {
+      providerCalls.push({ url, options })
+      if (url.includes('banxico.org.mx')) {
+        return providerResponse({
+          bmx: { series: [{ datos: [{ dato: '20', fecha: '17/06/2026' }] }] },
+        })
+      }
+
+      return providerResponse({
+        id: 'preference-price-threshold',
+        sandbox_init_point: 'https://sandbox.mercadopago.com.mx/checkout/threshold',
+      })
+    },
+  })
+
+  const result = await payments.createCheckout(
+    { id: 7, email: 'player@example.com' },
+    { items: [{ id: '42', quantity: 2 }, { id: '43', quantity: 1 }] },
+  )
+
+  const preference = JSON.parse(providerCalls[1].options.body)
+  assert.equal(result.totalUsd, '2.98')
+  assert.equal(result.totalMxn, '40.00')
+  assert.deepEqual(
+    preference.items.map((item) => item.unit_price),
+    [10, 20],
+  )
+})
+
 test('checkout rejects a foil item without a foil price instead of using market price', async () => {
   const pool = makePool({
     inventoryRows: [{
