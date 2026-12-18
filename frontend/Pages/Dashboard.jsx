@@ -1,5 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import logo from '../images/logo.png'
+import spiderManCard from '../images/images.jpg'
+import yamatoCard from '../images/images (1).jpg'
+import pikachuCard from '../images/hires.png'
+
+const inventoryPageSize = 12
+const currencyFormatter = new Intl.NumberFormat('es-MX', {
+  style: 'currency',
+  currency: 'USD',
+})
 
 const communityImages = Object.entries(
   import.meta.glob('../images/HomeScreen/*.jpg', {
@@ -14,46 +23,35 @@ const communityImages = Object.entries(
     alt: `Foto ${index + 1} de la comunidad The Base`,
   }))
 
-const products = [
-  {
-    name: 'Sheoldred, the Apocalypse',
-    set: 'Dominaria United · Mythic Rare',
-    price: 64.9,
-    category: 'Singles',
-    art: 'sheoldred',
-    badge: 'MÁS BUSCADA',
-    color: 'Negra',
-  },
-  {
-    name: 'The One Ring',
-    set: 'The Lord of the Rings · Mythic Rare',
-    price: 78.5,
-    category: 'Singles',
-    art: 'ring',
-    badge: 'PRECIO ESPECIAL',
-    color: 'Incolora',
-  },
-  {
-    name: 'Modern Horizons 3',
-    set: 'Play Booster · Caja de 30 sobres',
-    price: 249.99,
-    category: 'Sellado',
-    art: 'horizon',
-    badge: 'NUEVO LANZAMIENTO',
-    color: 'Sellado',
-  },
-  {
-    name: 'Commander Masters',
-    set: 'Collector Booster · Sobre',
-    price: 42.0,
-    category: 'Sellado',
-    art: 'commander',
-    badge: 'ÚLTIMAS PIEZAS',
-    color: 'Sellado',
-  },
+const categories = ['Singles', 'Sellado', 'Commander', 'Accesorios']
+const heroCards = [
+  { id: 'spider-man', name: 'Spider-Man', image: spiderManCard },
+  { id: 'yamato', name: 'Yamato', image: yamatoCard },
+  { id: 'pikachu', name: 'Pikachu', image: pikachuCard },
 ]
 
-const categories = ['Todo', 'Singles', 'Sellado', 'Commander', 'Accesorios']
+async function fetchInventoryPage(search, page, signal) {
+  const parameters = new URLSearchParams({
+    page: String(page),
+    limit: String(inventoryPageSize),
+  })
+
+  if (search) {
+    parameters.set('search', search)
+  }
+
+  const response = await fetch(`/api/cards?${parameters}`, { signal })
+  if (!response.ok) {
+    throw new Error(`Inventory request failed with status ${response.status}.`)
+  }
+
+  const data = await response.json()
+  if (!Array.isArray(data.items) || !Number.isInteger(data.total)) {
+    throw new Error('Inventory response has an invalid format.')
+  }
+
+  return data
+}
 
 function Icon({ name, size = 19 }) {
   const paths = {
@@ -82,75 +80,198 @@ function Icon({ name, size = 19 }) {
   )
 }
 
-function ProductArtwork({ art }) {
-  return (
-    <div className={`product-art art-${art}`} aria-hidden="true">
-      <div className="art-glow" />
-      <div className="art-sigil">✦</div>
-      <div className="art-caption">THE GATHERING</div>
-      <div className="art-title">
-        {art === 'sheoldred' && 'DOMINARIA'}
-        {art === 'ring' && 'THE ONE RING'}
-        {art === 'horizon' && 'HORIZONS III'}
-        {art === 'commander' && 'COMMANDER'}
+function InventoryCardImage({ card, name }) {
+  const [hasError, setHasError] = useState(false)
+  const smallImage = card.image_small_url || card.image_normal_url || card.image_url
+  const normalImage =
+    card.image_normal_url || card.image_large_url || card.image_small_url || card.image_url
+  const largeImage =
+    card.image_large_url || card.image_normal_url || card.image_small_url || card.image_url
+
+  if (hasError || !largeImage) {
+    return (
+      <div className="inventory-card-placeholder" role="img" aria-label={`Imagen no disponible para ${name}`}>
+        <Icon name="spark" size={28} />
+        <span>Imagen no disponible</span>
       </div>
-      <div className="art-bottom-line" />
-    </div>
+    )
+  }
+
+  return (
+    <picture className="inventory-card-picture">
+      {smallImage && <source media="(max-width: 600px)" srcSet={smallImage} />}
+      {normalImage && <source media="(max-width: 1024px)" srcSet={normalImage} />}
+      <img
+        alt={name}
+        decoding="async"
+        loading="lazy"
+        onError={() => setHasError(true)}
+        src={largeImage}
+      />
+    </picture>
   )
 }
 
-function ProductCard({ product, onAdd }) {
+function InventoryCard({ card, cartQuantity, onAdd }) {
+  const name = card.card_name?.trim() || card.name
+  const setName = card.set_name || card.expansion || card.set_code
+  const setDetails = [setName, card.collector_number].filter(Boolean).join(' · ')
+  const price = card.market_price === null || card.market_price === undefined
+    ? null
+    : Number(card.market_price)
+  const quantity =
+    Number.isSafeInteger(card.quantity) && card.quantity >= 0 ? card.quantity : null
+  const isOutOfStock = quantity === 0
+  const atStockLimit = quantity === null || cartQuantity >= quantity
+
   return (
     <article className="product-card">
       <div className="product-image-wrap">
-        <ProductArtwork art={product.art} />
-        <span className="product-badge">{product.badge}</span>
+        <InventoryCardImage card={card} name={name} />
+        <span className="product-badge">
+          {isOutOfStock ? 'AGOTADA' : card.rarity || card.tcg || 'CARTA'}
+        </span>
         <button
-          aria-label={`Agregar ${product.name} al carrito`}
+          aria-label={
+            isOutOfStock
+              ? `${name}, agotada`
+              : atStockLimit
+                ? `Límite de existencias alcanzado para ${name}`
+                : `Agregar ${name} al carrito`
+          }
           className="quick-add"
-          onClick={() => onAdd(product)}
+          disabled={atStockLimit}
+          onClick={() => onAdd(card)}
           type="button"
         >
           +
         </button>
       </div>
       <div className="product-info">
-        <p className="product-set">{product.set}</p>
-        <h3>{product.name}</h3>
+        <p className="product-set">{setDetails || card.series || 'Magic: The Gathering'}</p>
+        <h3 title={name}>{name}</h3>
         <div className="product-meta">
-          <span>{product.color}</span>
-          <strong>${product.price.toFixed(2)} <small>USD</small></strong>
+          <span>{card.type_line || card.rarity || card.tcg}</span>
+          {price !== null && Number.isFinite(price)
+            ? <strong>{currencyFormatter.format(price)}</strong>
+            : <span className="price-unavailable">Precio por confirmar</span>}
         </div>
+        <p className={`product-stock${isOutOfStock ? ' is-out-of-stock' : ''}`}>
+          {quantity === null
+            ? 'Cantidad por confirmar'
+            : quantity === 0
+              ? 'Sin unidades disponibles'
+              : `${quantity} ${quantity === 1 ? 'unidad disponible' : 'unidades disponibles'}`}
+        </p>
       </div>
     </article>
   )
 }
 
-function Dashboard({ signedIn, onSignIn }) {
-  const [activeCategory, setActiveCategory] = useState('Todo')
+function Dashboard({
+  authError,
+  cartItems,
+  paymentNotice,
+  onAddToCart,
+  onClearAuthError,
+  onOpenCart,
+  onSignIn,
+  onSignOut,
+  signedIn,
+  signedInUser,
+}) {
   const [query, setQuery] = useState('')
-  const [cartCount, setCartCount] = useState(0)
+  const [frontCardIndex, setFrontCardIndex] = useState(1)
   const [notice, setNotice] = useState('')
+  const [inventoryCards, setInventoryCards] = useState([])
+  const [inventoryTotal, setInventoryTotal] = useState(0)
+  const [inventoryPage, setInventoryPage] = useState(1)
+  const [inventoryLoading, setInventoryLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [inventoryError, setInventoryError] = useState('')
+  const [reloadInventory, setReloadInventory] = useState(0)
+  const loadMoreController = useRef(null)
+  const cartCount = cartItems.reduce((count, item) => count + item.cartQuantity, 0)
+  const cartQuantityById = new Map(
+    cartItems.map((item) => [item.id, item.cartQuantity]),
+  )
 
-  const filteredProducts = useMemo(() => {
-    const search = query.trim().toLowerCase()
-    return products.filter((product) => {
-      const matchesCategory =
-        activeCategory === 'Todo' ||
-        activeCategory === product.category ||
-        (activeCategory === 'Commander' && product.name.includes('Commander'))
-      const matchesSearch =
-        !search ||
-        `${product.name} ${product.set} ${product.category}`
-          .toLowerCase()
-          .includes(search)
-      return matchesCategory && matchesSearch
-    })
-  }, [activeCategory, query])
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+
+    const rotationInterval = window.setInterval(() => {
+      setFrontCardIndex((currentIndex) => (currentIndex + 1) % heroCards.length)
+    }, 5400)
+
+    return () => window.clearInterval(rotationInterval)
+  }, [])
+
+  useEffect(() => {
+    loadMoreController.current?.abort()
+    const controller = new AbortController()
+    const timeout = window.setTimeout(async () => {
+      try {
+        const data = await fetchInventoryPage(query.trim(), 1, controller.signal)
+        setInventoryCards(data.items)
+        setInventoryTotal(data.total)
+      } catch (error) {
+        if (error.name === 'AbortError') {
+          return
+        }
+
+        console.error('Failed to load card inventory:', error)
+        setInventoryError('No se pudo cargar el inventario. Verifica que el backend esté activo.')
+      } finally {
+        if (!controller.signal.aborted) {
+          setInventoryLoading(false)
+        }
+      }
+    }, 250)
+
+    return () => {
+      window.clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [query, reloadInventory])
+
+  async function loadMoreCards() {
+    const controller = new AbortController()
+    const nextPage = inventoryPage + 1
+    loadMoreController.current?.abort()
+    loadMoreController.current = controller
+    setLoadingMore(true)
+    setInventoryError('')
+
+    try {
+      const data = await fetchInventoryPage(query.trim(), nextPage, controller.signal)
+      setInventoryCards((currentCards) => [...currentCards, ...data.items])
+      setInventoryPage(data.page)
+      setInventoryTotal(data.total)
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        return
+      }
+
+      console.error('Failed to load more inventory cards:', error)
+      setInventoryError('No se pudieron cargar más cartas. Inténtalo de nuevo.')
+    } finally {
+      if (loadMoreController.current === controller) {
+        loadMoreController.current = null
+        setLoadingMore(false)
+      }
+    }
+  }
 
   function addToCart(product) {
-    setCartCount((count) => count + 1)
-    setNotice(`${product.name} se agregó a tu carrito`)
+    const result = onAddToCart(product)
+    if (result === 'login-required') return
+
+    const productName = product.card_name?.trim() || product.name
+    setNotice(
+      result === 'added'
+        ? `${productName} se agregó a tu carrito`
+        : `No hay más unidades disponibles de ${productName}`,
+    )
     window.setTimeout(() => setNotice(''), 2600)
   }
 
@@ -169,33 +290,54 @@ function Dashboard({ signedIn, onSignIn }) {
         </a>
         <nav className="main-nav" aria-label="Navegación principal">
           <a className="nav-active" href="#inicio">Inicio</a>
-          <a href="#productos" onClick={() => setActiveCategory('Singles')}>Singles</a>
-          <a href="#productos" onClick={() => setActiveCategory('Sellado')}>Producto sellado</a>
+          <a href="#productos">Singles</a>
+          <a href="#productos">Producto sellado</a>
           <a href="#colecciones">Colecciones</a>
           <a href="#comunidad">Comunidad</a>
         </nav>
         <div className="header-actions">
-          <label className="search-box">
+          <form
+            className="search-box"
+            onSubmit={(event) => {
+              event.preventDefault()
+              document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+            }}
+          >
             <Icon name="search" size={18} />
             <input
               aria-label="Buscar cartas o productos"
               onChange={(event) => {
+                loadMoreController.current?.abort()
                 setQuery(event.target.value)
-                document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+                setInventoryCards([])
+                setInventoryTotal(0)
+                setInventoryPage(1)
+                setInventoryLoading(true)
+                setLoadingMore(false)
+                setInventoryError('')
               }}
+              maxLength={100}
               placeholder="Buscar cartas, sets..."
+              type="search"
               value={query}
             />
             <kbd>/</kbd>
-          </label>
-          <button className="icon-button account-button" onClick={onSignIn} type="button">
+          </form>
+          <button
+            aria-label={signedIn
+              ? `Cerrar sesión de ${signedInUser?.fullName || signedInUser?.username || 'tu cuenta'}`
+              : 'Ingresar'}
+            className="icon-button account-button"
+            onClick={signedIn ? onSignOut : onSignIn}
+            type="button"
+          >
             <Icon name="user" />
-            <span>{signedIn ? 'Mi cuenta' : 'Ingresar'}</span>
+            <span>{signedIn ? 'Cerrar sesión' : 'Ingresar'}</span>
           </button>
           <button
             aria-label={`Carrito, ${cartCount} productos`}
             className="icon-button cart-button"
-            onClick={() => setNotice(cartCount ? `Tienes ${cartCount} producto${cartCount > 1 ? 's' : ''} en tu carrito` : 'Tu carrito está vacío')}
+            onClick={onOpenCart}
             type="button"
           >
             <Icon name="bag" />
@@ -203,6 +345,18 @@ function Dashboard({ signedIn, onSignIn }) {
           </button>
         </div>
       </header>
+
+      {authError && (
+        <div className="auth-session-message" role="alert">
+          <span>{authError}</span>
+          <button aria-label="Cerrar aviso" onClick={onClearAuthError} type="button">×</button>
+        </div>
+      )}
+      {paymentNotice && (
+        <div className="payment-session-message" role="status">
+          {paymentNotice}
+        </div>
+      )}
 
       <main id="inicio">
         <section className="hero">
@@ -225,32 +379,37 @@ function Dashboard({ signedIn, onSignIn }) {
               <p><strong>+2,400</strong> jugadores ya encontraron su carta</p>
             </div>
           </div>
-          <div className="hero-visual" aria-label="Colección de cartas de Magic: The Gathering">
+          <div
+            aria-label="Cartas de Spider-Man, Yamato y Pikachu"
+            className="hero-visual"
+            role="img"
+          >
             <div className="orbit orbit-one" />
             <div className="orbit orbit-two" />
             <div className="floating-card card-back"><span>✦</span></div>
-            <div className="floating-card card-left">
-              <div className="mini-art art-commander"><span>✦</span></div>
-              <div className="mini-lines" />
-            </div>
-            <div className="floating-card card-main">
-              <div className="card-frame-top"><span>MYTHIC RARE</span><b>✧ ✧</b></div>
-              <div className="card-main-art">
-                <span className="card-art-symbol">✦</span>
-                <span className="card-art-sun" />
-              </div>
-              <div className="card-main-copy">
-                <b>THE GATHERING</b>
-                <span>“La magia siempre encuentra el camino.”</span>
-              </div>
-            </div>
-            <div className="floating-card card-right">
-              <div className="mini-art art-horizon"><span>✺</span></div>
-              <div className="mini-lines" />
-            </div>
+            {heroCards.map((card, index) => {
+              const leftCardIndex = (frontCardIndex + heroCards.length - 1) % heroCards.length
+              const position = index === frontCardIndex
+                ? 'center'
+                : index === leftCardIndex
+                  ? 'left'
+                  : 'right'
+
+              return (
+                <div
+                  aria-hidden="true"
+                  className={`floating-card hero-card-slot hero-card-slot-${position} card-${card.id}`}
+                  key={card.id}
+                >
+                  <div className="hero-card-motion">
+                    <img alt="" className="hero-card-image" src={card.image} />
+                  </div>
+                </div>
+              )
+            })}
             <div className="hero-sticker"><span>✦</span><small>EL MULTIVERSO<br />TE ESPERA</small></div>
           </div>
-          <div className="hero-index"><span>01</span> / 03 <i /></div>
+
         </section>
 
         <section className="category-strip" id="colecciones">
@@ -259,14 +418,11 @@ function Dashboard({ signedIn, onSignIn }) {
             <h2>¿Qué estás buscando?</h2>
           </div>
           <div className="category-list">
-            {categories.slice(1).map((category, index) => (
+            {categories.map((category, index) => (
               <button
                 className={`category-tile category-${index + 1}`}
                 key={category}
-                onClick={() => {
-                  setActiveCategory(category)
-                  document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
-                }}
+                onClick={() => document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })}
                 type="button"
               >
                 <span className="category-symbol">{['✧', '▧', '♜', '◈'][index]}</span>
@@ -280,40 +436,81 @@ function Dashboard({ signedIn, onSignIn }) {
         <section className="products-section" id="productos">
           <div className="section-heading">
             <div>
-              <span className="section-kicker">SELECCIÓN DE LA SEMANA</span>
-              <h2>Hallazgos <em>destacados</em></h2>
+              <span className="section-kicker">CARTAS EN INVENTARIO</span>
+              <h2>Encuentra tu próxima <em>carta</em></h2>
             </div>
-            <a className="text-link" href="#productos" onClick={() => setActiveCategory('Todo')}>
+            <a className="text-link" href="#productos">
               Ver toda la colección <Icon name="arrow" size={16} />
             </a>
           </div>
           <div className="filter-row">
-            <div className="filter-tabs" aria-label="Filtrar productos">
-              {categories.map((category) => (
+            <span aria-live="polite" className="result-count">
+              {inventoryLoading ? 'Cargando cartas...' : `${inventoryTotal} cartas`}
+            </span>
+          </div>
+          {inventoryLoading ? (
+            <div className="empty-results" role="status">
+              <p>Cargando inventario...</p>
+            </div>
+          ) : inventoryError && inventoryCards.length === 0 ? (
+            <div className="empty-results" role="alert">
+              <Icon name="search" size={24} />
+              <p>{inventoryError}</p>
+              <button
+                onClick={() => {
+                  setInventoryLoading(true)
+                  setInventoryError('')
+                  setReloadInventory((count) => count + 1)
+                }}
+                type="button"
+              >
+                Reintentar
+              </button>
+            </div>
+          ) : inventoryCards.length > 0 ? (
+            <>
+              <div className="product-grid">
+                {inventoryCards.map((card) => (
+                  <InventoryCard
+                    cartQuantity={cartQuantityById.get(card.id) || 0}
+                    key={card.id}
+                    card={card}
+                    onAdd={addToCart}
+                  />
+                ))}
+              </div>
+              {inventoryError && (
+                <div className="inventory-load-error" role="alert">
+                  <span>{inventoryError}</span>
+                  <button disabled={loadingMore} onClick={loadMoreCards} type="button">
+                    Reintentar
+                  </button>
+                </div>
+              )}
+              {inventoryCards.length < inventoryTotal && (
                 <button
-                  aria-pressed={activeCategory === category}
-                  className={activeCategory === category ? 'filter-active' : ''}
-                  key={category}
-                  onClick={() => setActiveCategory(category)}
+                  className="inventory-load-more"
+                  disabled={loadingMore}
+                  onClick={loadMoreCards}
                   type="button"
                 >
-                  {category}
+                  {loadingMore ? 'Cargando...' : 'Cargar más cartas'}
                 </button>
-              ))}
-            </div>
-            <span className="result-count">{filteredProducts.length} productos</span>
-          </div>
-          {filteredProducts.length > 0 ? (
-            <div className="product-grid">
-              {filteredProducts.map((product) => (
-                <ProductCard key={product.name} onAdd={addToCart} product={product} />
-              ))}
-            </div>
+              )}
+            </>
           ) : (
-            <div className="empty-results">
+            <div className="empty-results" role="status">
               <Icon name="search" size={24} />
-              <p>No encontramos productos con esa búsqueda.</p>
-              <button onClick={() => { setQuery(''); setActiveCategory('Todo') }} type="button">Limpiar filtros</button>
+              <p>
+                {query.trim()
+                  ? 'No encontramos cartas con esa búsqueda.'
+                  : 'Aún no hay cartas agregadas al inventario.'}
+              </p>
+              {query.trim() && (
+                <button onClick={() => setQuery('')} type="button">
+                  Limpiar búsqueda
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -325,7 +522,7 @@ function Dashboard({ signedIn, onSignIn }) {
             <h2>El juego se disfruta <em>en comunidad.</em></h2>
             <p>Descubre eventos, comparte estrategias y encuentra a tu próximo compañero de mesa.</p>
           </div>
-          <a className="button button-outline" href="mailto:hola@manamarket.example">Conócenos <Icon name="arrow" size={16} /></a>
+          <a className="button button-outline" href="https://www.facebook.com/thebasetcg/?locale=es_LA" target="_blank">Conócenos <Icon name="arrow" size={16} /></a>
           {communityImages.length > 0 && (
             <div
               aria-label="Galería de fotos de la comunidad The Base"
@@ -353,9 +550,6 @@ function Dashboard({ signedIn, onSignIn }) {
                             loading="lazy"
                             src={image.src}
                           />
-                          <figcaption>
-                            COMUNIDAD <span>·</span> {String(index + 1).padStart(2, '0')}
-                          </figcaption>
                         </figure>
                       ))}
                     </div>

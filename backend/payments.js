@@ -1,0 +1,699 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+
+const mercadoPagoApiUrl = 'https://api.mercadopago.com'
+const banxicoApiUrl = 'https://www.banxico.org.mx/SieAPIRest/service/v1/series/SF43718/datos/oportuno'
+const reservationDurationMs = 30 * 60 * 1000
+const orderIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const paymentIdPattern = /^\d{1,32}$/
+
+function toCents(value) {
+  const amount = Number(value)
+  if (!Number.isFinite(amount) || amount < 0) return null
+  const cents = Math.round(amount * 100)
+  return Number.isSafeInteger(cents) ? cents : null
+}
+
+function fromCents(cents) {
+  return (cents / 100).toFixed(2)
+}
+
+function parseJsonResponse(response, provider) {
+  return response.json().catch(() => {
+    throw new PaymentError(502, `${provider} devolvió una respuesta inválida.`)
+  })
+}
+
+function isHttpsUrl(value, label) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new PaymentError(503, `${label} debe ser una URL HTTPS válida.`)
+  }
+
+  if (url.protocol !== 'https:' || /(^|\.)localhost$|^127\./i.test(url.hostname)) {
+    throw new PaymentError(503, `${label} debe usar un dominio público HTTPS.`)
+  }
+
+  return url
+}
+
+function isMercadoPagoUrl(value) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:'
+      && (url.hostname === 'mercadopago.com' || url.hostname.endsWith('.mercadopago.com')
+        || url.hostname === 'mercadopago.com.mx' || url.hostname.endsWith('.mercadopago.com.mx'))
+  } catch {
+    return false
+  }
+}
+
+function verifyWebhookSignature(request, secret) {
+  const signatureHeader = request.get('x-signature') || ''
+  const requestId = request.get('x-request-id') || ''
+  const dataId = String(request.body?.data?.id || request.query['data.id'] || '').toLowerCase()
+  const values = Object.fromEntries(
+    signatureHeader.split(',').map((part) => {
+      const separator = part.indexOf('=')
+      return separator < 0
+        ? ['', '']
+        : [part.slice(0, separator).trim(), part.slice(separator + 1).trim()]
+    }),
+  )
+
+  if (!values.ts || !values.v1 || !requestId || !dataId) return false
+
+  const manifest = `id:${dataId};request-id:${requestId};ts:${values.ts};`
+  const expected = createHmac('sha256', secret).update(manifest).digest()
+  let received
+  try {
+    received = Buffer.from(values.v1, 'hex')
+  } catch {
+    return false
+  }
+
+  return received.length === expected.length && timingSafeEqual(received, expected)
+}
+
+export class PaymentError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+export class Payments {
+  constructor({
+    pool,
+    accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim() || '',
+    banxicoToken = process.env.BANXICO_API_TOKEN?.trim() || '',
+    publicAppUrl = process.env.PUBLIC_APP_URL?.trim() || '',
+    webhookUrl = process.env.MERCADOPAGO_WEBHOOK_URL?.trim() || '',
+    webhookSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim() || '',
+    environment = process.env.MERCADOPAGO_ENVIRONMENT?.trim() || 'sandbox',
+    fetchImplementation = fetch,
+    now = () => new Date(),
+  }) {
+    this.pool = pool
+    this.accessToken = accessToken
+    this.banxicoToken = banxicoToken
+    this.publicAppUrl = publicAppUrl
+    this.webhookUrl = webhookUrl
+    this.webhookSecret = webhookSecret
+    this.environment = environment
+    this.fetch = fetchImplementation
+    this.now = now
+  }
+
+  async getExchangeRate() {
+    if (!this.banxicoToken) {
+      throw new PaymentError(503, 'El servicio de tipo de cambio no está configurado.')
+    }
+
+    let response
+    try {
+      response = await this.fetch(banxicoApiUrl, {
+        headers: { 'Bmx-Token': this.banxicoToken },
+        signal: AbortSignal.timeout(10000),
+      })
+    } catch (error) {
+      console.error('Banxico exchange-rate request failed:', error.message)
+      throw new PaymentError(502, 'No se pudo consultar el tipo de cambio. Intenta de nuevo.')
+    }
+
+    if (!response.ok) {
+      console.error('Banxico exchange-rate request returned status:', response.status)
+      throw new PaymentError(502, 'No se pudo consultar el tipo de cambio. Intenta de nuevo.')
+    }
+
+    const data = await parseJsonResponse(response, 'Banxico')
+    const observation = data?.bmx?.series?.[0]?.datos?.[0]
+    const rate = Number(observation?.dato)
+    if (!Number.isFinite(rate) || rate <= 0 || !observation?.fecha) {
+      throw new PaymentError(502, 'Banxico no devolvió un tipo de cambio válido.')
+    }
+
+    return { rate, date: observation.fecha }
+  }
+
+  async reserveOrder(user, cartItems, exchangeRate) {
+    const orderId = randomUUID()
+    const expiresAt = new Date(this.now().getTime() + reservationDurationMs)
+    const client = await this.pool.connect()
+    let order
+
+    try {
+      await client.query('BEGIN')
+      const ids = cartItems.map((item) => item.id)
+      const inventory = await client.query(
+        `
+          SELECT id, name, card_name, market_price::text AS market_price, quantity
+          FROM public.magic_inventory
+          WHERE id = ANY($1::bigint[])
+          ORDER BY id
+          FOR UPDATE
+        `,
+        [ids],
+      )
+      const inventoryById = new Map(inventory.rows.map((item) => [Number(item.id), item]))
+
+      if (inventoryById.size !== ids.length) {
+        throw new PaymentError(409, 'Uno o más artículos ya no están disponibles.')
+      }
+
+      const orderItems = []
+      let totalUsdCents = 0
+      let totalMxnCents = 0
+
+      for (const requestedItem of cartItems) {
+        const item = inventoryById.get(requestedItem.id)
+        const quantity = requestedItem.quantity
+        const unitUsdCents = toCents(item.market_price)
+        if (
+          !Number.isSafeInteger(item.quantity) ||
+          item.quantity < quantity ||
+          unitUsdCents === null ||
+          unitUsdCents <= 0
+        ) {
+          throw new PaymentError(409, 'El precio o las existencias de un artículo cambiaron. Actualiza el carrito.')
+        }
+
+        const unitMxnCents = Math.round((unitUsdCents / 100) * exchangeRate.rate * 100)
+        const lineUsdCents = unitUsdCents * quantity
+        const lineMxnCents = unitMxnCents * quantity
+        if (
+          !Number.isSafeInteger(lineUsdCents) ||
+          !Number.isSafeInteger(lineMxnCents) ||
+          !Number.isSafeInteger(totalUsdCents + lineUsdCents) ||
+          !Number.isSafeInteger(totalMxnCents + lineMxnCents)
+        ) {
+          throw new PaymentError(400, 'El total del pedido excede el límite permitido.')
+        }
+
+        const title = (item.card_name?.trim() || item.name).slice(0, 255)
+        orderItems.push({
+          id: requestedItem.id,
+          title,
+          quantity,
+          unitUsdCents,
+          unitMxnCents,
+        })
+        totalUsdCents += lineUsdCents
+        totalMxnCents += lineMxnCents
+      }
+
+      await client.query(
+        `
+          INSERT INTO public.payment_orders (
+            id, user_id, status, currency, usd_mxn_rate, exchange_rate_date,
+            total_usd, total_mxn, expires_at
+          )
+          VALUES ($1, $2, 'pending', 'MXN', $3, $4, $5, $6, $7)
+        `,
+        [
+          orderId,
+          user.id,
+          exchangeRate.rate.toFixed(6),
+          exchangeRate.date,
+          fromCents(totalUsdCents),
+          fromCents(totalMxnCents),
+          expiresAt,
+        ],
+      )
+
+      for (const item of orderItems) {
+        await client.query(
+          `
+            UPDATE public.magic_inventory
+            SET quantity = quantity - $1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2
+          `,
+          [item.quantity, item.id],
+        )
+        await client.query(
+          `
+            INSERT INTO public.payment_order_items (
+              order_id, inventory_id, title, quantity, unit_price_usd, unit_price_mxn
+            )
+            VALUES ($1, $2, $3, $4, $5, $6)
+          `,
+          [
+            orderId,
+            item.id,
+            item.title,
+            item.quantity,
+            fromCents(item.unitUsdCents),
+            fromCents(item.unitMxnCents),
+          ],
+        )
+      }
+
+      await client.query('COMMIT')
+      order = {
+        id: orderId,
+        items: orderItems,
+        totalUsdCents,
+        totalMxnCents,
+        expiresAt,
+      }
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+
+    return order
+  }
+
+  async createCheckout(user, input) {
+    if (!this.accessToken) {
+      throw new PaymentError(503, 'Mercado Pago no está configurado. Añade MERCADOPAGO_ACCESS_TOKEN al backend.')
+    }
+
+    const returnUrl = this.publicAppUrl
+      ? isHttpsUrl(this.publicAppUrl, 'PUBLIC_APP_URL')
+      : null
+    const notificationUrl = this.webhookUrl
+      ? isHttpsUrl(this.webhookUrl, 'MERCADOPAGO_WEBHOOK_URL')
+      : null
+
+    if (!Array.isArray(input?.items) || input.items.length === 0 || input.items.length > 100) {
+      throw new PaymentError(400, 'El carrito debe contener entre 1 y 100 artículos.')
+    }
+
+    const itemsById = new Map()
+    for (const item of input.items) {
+      const id = typeof item?.id === 'number'
+        ? item.id
+        : typeof item?.id === 'string' && /^\d+$/.test(item.id)
+          ? Number(item.id)
+          : NaN
+      if (
+        !Number.isSafeInteger(id) ||
+        id < 1 ||
+        !Number.isSafeInteger(item?.quantity) ||
+        item.quantity < 1
+      ) {
+        throw new PaymentError(400, 'El carrito contiene artículos o cantidades inválidas.')
+      }
+      const quantity = (itemsById.get(id) || 0) + item.quantity
+      if (!Number.isSafeInteger(quantity)) {
+        throw new PaymentError(400, 'La cantidad de un artículo excede el límite permitido.')
+      }
+      itemsById.set(id, quantity)
+    }
+
+    const cartItems = [...itemsById].map(([id, quantity]) => ({ id, quantity }))
+    const exchangeRate = await this.getExchangeRate()
+    const order = await this.reserveOrder(user, cartItems, exchangeRate)
+    const now = this.now()
+    const preference = {
+      items: order.items.map((item) => ({
+        id: String(item.id),
+        title: item.title,
+        quantity: item.quantity,
+        unit_price: Number(fromCents(item.unitMxnCents)),
+        currency_id: 'MXN',
+      })),
+      external_reference: order.id,
+      expires: true,
+      expiration_date_from: now.toISOString(),
+      expiration_date_to: order.expiresAt.toISOString(),
+      metadata: {
+        order_id: order.id,
+        exchange_rate: exchangeRate.rate,
+        exchange_rate_date: exchangeRate.date,
+      },
+    }
+
+    if (user.email) {
+      preference.payer = { email: user.email }
+    }
+    if (returnUrl) {
+      const checkoutReturnUrl = new URL(returnUrl)
+      checkoutReturnUrl.searchParams.set('payment_order', order.id)
+      preference.back_urls = {
+        success: checkoutReturnUrl.toString(),
+        pending: checkoutReturnUrl.toString(),
+        failure: checkoutReturnUrl.toString(),
+      }
+      preference.auto_return = 'approved'
+    }
+    if (notificationUrl) {
+      preference.notification_url = notificationUrl.toString()
+    }
+
+    try {
+      const response = await this.fetch(`${mercadoPagoApiUrl}/checkout/preferences`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(preference),
+        signal: AbortSignal.timeout(15000),
+      })
+      const data = await parseJsonResponse(response, 'Mercado Pago')
+      if (!response.ok) {
+        console.error('Mercado Pago preference request returned status:', response.status)
+        throw new PaymentError(502, 'Mercado Pago no pudo iniciar el pago. Intenta de nuevo.')
+      }
+
+      const checkoutUrl = this.environment === 'production'
+        ? data.init_point
+        : data.sandbox_init_point || data.init_point
+      if (!data.id || typeof checkoutUrl !== 'string' || !isMercadoPagoUrl(checkoutUrl)) {
+        throw new PaymentError(502, 'Mercado Pago no devolvió una liga de pago válida.')
+      }
+
+      await this.pool.query(
+        `
+          UPDATE public.payment_orders
+          SET preference_id = $1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2 AND status = 'pending'
+        `,
+        [String(data.id), order.id],
+      )
+
+      return {
+        orderId: order.id,
+        checkoutUrl,
+        totalUsd: fromCents(order.totalUsdCents),
+        totalMxn: fromCents(order.totalMxnCents),
+        exchangeRate: exchangeRate.rate,
+        exchangeRateDate: exchangeRate.date,
+        expiresAt: order.expiresAt,
+      }
+    } catch (error) {
+      try {
+        await this.releaseOrder(order.id, 'preference_failed')
+      } catch (releaseError) {
+        console.error('Failed to release inventory after preference failure:', releaseError.message)
+      }
+
+      if (error instanceof PaymentError) throw error
+      console.error('Mercado Pago preference request failed:', error.message)
+      throw new PaymentError(502, 'No se pudo iniciar el pago. Intenta de nuevo.')
+    }
+  }
+
+  async restoreOrderItems(client, orderId) {
+    const result = await client.query(
+      `
+        SELECT inventory_id, quantity
+        FROM public.payment_order_items
+        WHERE order_id = $1
+      `,
+      [orderId],
+    )
+
+    for (const item of result.rows) {
+      await client.query(
+        `
+          UPDATE public.magic_inventory
+          SET quantity = quantity + $1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2
+        `,
+        [item.quantity, item.inventory_id],
+      )
+    }
+  }
+
+  async releaseOrder(orderId, status) {
+    const client = await this.pool.connect()
+    try {
+      await client.query('BEGIN')
+      const result = await client.query(
+        'SELECT status FROM public.payment_orders WHERE id = $1 FOR UPDATE',
+        [orderId],
+      )
+      if (result.rows[0]?.status === 'pending') {
+        await this.restoreOrderItems(client, orderId)
+        await client.query(
+          `
+            UPDATE public.payment_orders
+            SET status = $2, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $1
+          `,
+          [orderId, status],
+        )
+      }
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async releaseExpiredReservations() {
+    const client = await this.pool.connect()
+    try {
+      await client.query('BEGIN')
+      const expired = await client.query(
+        `
+          SELECT id
+          FROM public.payment_orders
+          WHERE status = 'pending' AND expires_at <= CURRENT_TIMESTAMP
+          ORDER BY expires_at
+          FOR UPDATE SKIP LOCKED
+          LIMIT 50
+        `,
+      )
+      for (const order of expired.rows) {
+        await this.restoreOrderItems(client, order.id)
+        await client.query(
+          `
+            UPDATE public.payment_orders
+            SET status = 'expired', updated_at = CURRENT_TIMESTAMP
+            WHERE id = $1
+          `,
+          [order.id],
+        )
+      }
+      await client.query('COMMIT')
+      return expired.rowCount
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async getOrder(userId, orderId) {
+    if (typeof orderId !== 'string' || !orderIdPattern.test(orderId)) {
+      throw new PaymentError(400, 'El número de pedido no es válido.')
+    }
+
+    const result = await this.pool.query(
+      `
+        SELECT id, status, currency, total_usd, total_mxn,
+          usd_mxn_rate, exchange_rate_date, expires_at, paid_at
+        FROM public.payment_orders
+        WHERE id = $1 AND user_id = $2
+      `,
+      [orderId, userId],
+    )
+    if (!result.rows[0]) {
+      throw new PaymentError(404, 'No se encontró el pedido.')
+    }
+    return result.rows[0]
+  }
+
+  async requestMercadoPagoPayment(paymentId) {
+    if (!this.accessToken) {
+      throw new PaymentError(503, 'Mercado Pago no está configurado.')
+    }
+    const response = await this.fetch(`${mercadoPagoApiUrl}/v1/payments/${paymentId}`, {
+      headers: { Authorization: `Bearer ${this.accessToken}` },
+      signal: AbortSignal.timeout(10000),
+    })
+    const payment = await parseJsonResponse(response, 'Mercado Pago')
+    if (!response.ok) {
+      console.error('Mercado Pago payment lookup returned status:', response.status)
+      throw new PaymentError(502, 'No se pudo verificar el pago con Mercado Pago.')
+    }
+    return payment
+  }
+
+  async refundMercadoPagoPayment(paymentId) {
+    const response = await this.fetch(`${mercadoPagoApiUrl}/v1/payments/${paymentId}/refunds`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(10000),
+    })
+    if (!response.ok) {
+      console.error('Mercado Pago refund request returned status:', response.status)
+      return false
+    }
+    return true
+  }
+
+  async processWebhook(request) {
+    const topic = String(request.query.type || request.query.topic || request.body?.type || '')
+    const paymentId = String(request.body?.data?.id || request.query['data.id'] || '')
+    if (topic !== 'payment' && !paymentId) return { processed: false }
+    if (!paymentIdPattern.test(paymentId)) return { processed: false }
+    if (this.webhookSecret && !verifyWebhookSignature(request, this.webhookSecret)) {
+      throw new PaymentError(401, 'La firma de la notificación no es válida.')
+    }
+
+    const payment = await this.requestMercadoPagoPayment(paymentId)
+    if (
+      typeof payment.external_reference !== 'string' ||
+      !orderIdPattern.test(payment.external_reference)
+    ) {
+      return { processed: false }
+    }
+
+    const client = await this.pool.connect()
+    let refundPaymentId = null
+    let refundOrderId = null
+    try {
+      await client.query('BEGIN')
+      const result = await client.query(
+        `
+          SELECT id, status, payment_id, total_mxn, currency, expires_at
+          FROM public.payment_orders
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [payment.external_reference],
+      )
+      const order = result.rows[0]
+      if (!order) {
+        await client.query('COMMIT')
+        return { processed: false }
+      }
+
+      if (payment.status === 'approved') {
+        const actualCents = toCents(payment.transaction_amount)
+        const expectedCents = toCents(order.total_mxn)
+        const validPayment = payment.currency_id === order.currency
+          && actualCents !== null
+          && actualCents === expectedCents
+
+        if (
+          order.status === 'pending' &&
+          new Date(order.expires_at).getTime() > this.now().getTime() &&
+          validPayment
+        ) {
+          await client.query(
+            `
+              UPDATE public.payment_orders
+              SET status = 'paid', payment_id = $2, paid_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+              WHERE id = $1
+            `,
+            [order.id, paymentId],
+          )
+        } else if (order.payment_id !== paymentId) {
+          refundPaymentId = paymentId
+          if (order.status === 'pending') {
+            const releaseStockAfterRefund = validPayment === false
+              || new Date(order.expires_at).getTime() <= this.now().getTime()
+            await client.query(
+              `
+                UPDATE public.payment_orders
+                SET status = 'refund_required', payment_id = $2,
+                  release_stock_after_refund = $3, updated_at = CURRENT_TIMESTAMP
+                WHERE id = $1
+              `,
+              [order.id, paymentId, releaseStockAfterRefund],
+            )
+            refundOrderId = order.id
+          } else if (order.status === 'expired') {
+            await client.query(
+              `
+                UPDATE public.payment_orders
+                SET status = 'refund_required', payment_id = $2,
+                  release_stock_after_refund = FALSE, updated_at = CURRENT_TIMESTAMP
+                WHERE id = $1
+              `,
+              [order.id, paymentId],
+            )
+            refundOrderId = order.id
+          } else if (order.status === 'refund_required' && order.payment_id === paymentId) {
+            refundOrderId = order.id
+            refundPaymentId = paymentId
+          } else if (order.status === 'refund_required') {
+            refundPaymentId = paymentId
+          } else if (order.status !== 'paid' && !order.payment_id) {
+            await client.query(
+              `
+                UPDATE public.payment_orders
+                SET status = 'refund_required', payment_id = $2,
+                  release_stock_after_refund = FALSE, updated_at = CURRENT_TIMESTAMP
+                WHERE id = $1
+              `,
+              [order.id, paymentId],
+            )
+            refundOrderId = order.id
+          }
+        }
+      }
+
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+
+    if (refundPaymentId) {
+      let refunded = false
+      try {
+        refunded = await this.refundMercadoPagoPayment(refundPaymentId)
+      } catch (error) {
+        console.error('Mercado Pago refund request failed:', error.message)
+      }
+
+      if (refunded && refundOrderId) {
+        const client = await this.pool.connect()
+        try {
+          await client.query('BEGIN')
+          const result = await client.query(
+            `
+              SELECT status, release_stock_after_refund
+              FROM public.payment_orders
+              WHERE id = $1
+              FOR UPDATE
+            `,
+            [refundOrderId],
+          )
+          if (result.rows[0]?.status === 'refund_required') {
+            if (result.rows[0].release_stock_after_refund) {
+              await this.restoreOrderItems(client, refundOrderId)
+            }
+            await client.query(
+              `
+                UPDATE public.payment_orders
+                SET status = 'refunded', release_stock_after_refund = FALSE,
+                  updated_at = CURRENT_TIMESTAMP
+                WHERE id = $1
+              `,
+              [refundOrderId],
+            )
+          }
+          await client.query('COMMIT')
+        } catch (error) {
+          await client.query('ROLLBACK')
+          throw error
+        } finally {
+          client.release()
+        }
+      }
+    }
+
+    return { processed: true }
+  }
+}

@@ -12,6 +12,14 @@ Portal de comercio de The Base para cartas individuales y producto sellado de Ma
 
 Instala las dependencias con `npm install`. Ejecuta `npm run dev` para iniciar Vite y `npm run dev:backend` para iniciar la API en `http://localhost:3001`. `npm run build` genera la versión de producción del frontend.
 
-La API usa `backend/.env` para cargar `DATABASE_URL`; consulta `backend/.env.example` como plantilla. Ese archivo local está excluido de Git y no debe compartirse. El endpoint `GET /api/health` comprueba la conexión a PostgreSQL.
+La API usa `backend/.env` para cargar `DATABASE_URL` y `GOOGLE_CLIENT_ID`; consulta `backend/.env.example` como plantilla. Ese archivo local está excluido de Git y no debe compartirse. Configura un cliente OAuth de tipo Web en Google Cloud y autoriza el origen local `http://localhost:5173`; coloca su Client ID en `backend/.env` y reinicia el backend. Ejecuta `npm run db:setup` para preparar el inventario y las tablas de usuarios, sesiones y pedidos. `GET /api/health` comprueba la conexión, `GET /api/cards` devuelve las cartas y la API de autenticación permite registrarse, iniciar/cerrar sesión y consultar la sesión actual. En desarrollo, Vite reenvía `/api` al backend.
 
-El inicio de sesión actual es una interfaz de demostración; todavía no valida credenciales ni se conecta a la API.
+El botón de Google usa Google Identity Services y el backend verifica cada ID token. En el primer acceso se solicita confirmación antes de crear la cuenta o vincularla con un correo existente; después de guardar `google_sub`, no se vuelve a pedir esa confirmación. El token de Google se sigue verificando en cada acceso. Las cuentas Google reciben automáticamente un nombre de usuario basado en su correo y no necesitan contraseña local. Las cuentas de correo usan contraseñas derivadas con scrypt. Las sesiones se guardan en PostgreSQL y el navegador recibe únicamente una cookie `HttpOnly`, `SameSite=Lax` con expiración de siete días.
+
+## Pagos
+
+El checkout usa Mercado Pago Checkout Pro. Configura `MERCADOPAGO_ACCESS_TOKEN` en `backend/.env` con una credencial de prueba para desarrollo; nunca la incluyas en el frontend ni la compartas. `MERCADOPAGO_ENVIRONMENT` usa `sandbox` por defecto y debe cambiarse a `production` al activar credenciales reales.
+
+El carrito muestra los precios del inventario en USD y el backend consulta Banxico (serie FIX SF43718) para convertir el total a MXN. Añade el token de SIE de Banxico en `BANXICO_API_TOKEN`; si Banxico no está disponible, el checkout se detiene y no usa una tasa de cambio alternativa. El backend vuelve a consultar precios y existencias desde PostgreSQL, reserva el inventario durante 30 minutos y libera las reservas vencidas. Los webhooks consultan el pago directamente a Mercado Pago antes de cambiar el estado del pedido.
+
+Para recibir notificaciones, configura en Mercado Pago la URL pública HTTPS `MERCADOPAGO_WEBHOOK_URL` con la ruta `/api/payments/mercadopago/webhook` y añade el secreto de firma a `MERCADOPAGO_WEBHOOK_SECRET`. `PUBLIC_APP_URL` debe ser la URL pública HTTPS del portal para que Mercado Pago pueda regresar al pedido; las URLs locales no se envían como retorno. Reinicia el backend tras modificar `backend/.env`.
