@@ -7,6 +7,8 @@
     "dev": "vite",
     "dev:backend": "node --watch backend/server.js",
     "db:setup": "node backend/setup-database.js",
+    "db:migrate:railway": "node backend/migrate-to-railway.js",
+    "prestart:backend": "npm run db:setup",
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
