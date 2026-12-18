@@ -5,20 +5,29 @@ import './Cart.css'
 
 const currencyFormatter = new Intl.NumberFormat('es-MX', {
   style: 'currency',
-  currency: 'USD',
+  currency: 'MXN',
 })
 
 function getCardName(item) {
   return item.card_name?.trim() || item.name
 }
 
-function getUnitPrice(item) {
-  const selectedPrice = item.foil ? item.foil_price : item.market_price
-  if (selectedPrice === null || selectedPrice === undefined) {
+function getUnitUsdPrice(item) {
+  const selectedPriceUsd = item.foil ? item.foil_price : item.market_price
+  if (selectedPriceUsd === null || selectedPriceUsd === undefined) {
     return null
   }
 
-  const price = Number(selectedPrice)
+  const price = Number(selectedPriceUsd)
+  return Number.isFinite(price) && price >= 0 ? price : null
+}
+
+function getUnitMxnPrice(item) {
+  if (item.price_mxn === null || item.price_mxn === undefined) {
+    return null
+  }
+
+  const price = Number(item.price_mxn)
   return Number.isFinite(price) && price >= 0 ? price : null
 }
 
@@ -27,9 +36,10 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
   const [checkoutDetails, setCheckoutDetails] = useState(null)
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const itemCount = cartItems.reduce((count, item) => count + item.cartQuantity, 0)
-  const hasUnpricedItems = cartItems.some((item) => getUnitPrice(item) === null)
+  const hasUnpricedItems = cartItems.some((item) => getUnitUsdPrice(item) === null)
+  const hasUnavailableMxnPrices = cartItems.some((item) => getUnitMxnPrice(item) === null)
   const subtotal = cartItems.reduce((sum, item) => {
-    const unitPrice = getUnitPrice(item)
+    const unitPrice = getUnitMxnPrice(item)
     return unitPrice === null ? sum : sum + unitPrice * item.cartQuantity
   }, 0)
 
@@ -109,7 +119,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
             <section aria-label="Artículos en el carrito" className="cart-items">
               {cartItems.map((item) => {
                 const name = getCardName(item)
-                const unitPrice = getUnitPrice(item)
+                const unitPrice = getUnitMxnPrice(item)
                 const setName = item.set_name || item.expansion || item.set_code
                 const image = item.image_large_url
                   || item.image_normal_url
@@ -169,12 +179,12 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                       <div className="cart-item-prices">
                         <span>
                           {unitPrice === null
-                            ? 'Precio por confirmar'
+                            ? 'Precio MXN no disponible'
                             : `${currencyFormatter.format(unitPrice)} c/u`}
                         </span>
                         <strong>
                           {unitPrice === null
-                            ? 'Por confirmar'
+                            ? 'No disponible'
                             : currencyFormatter.format(unitPrice * item.cartQuantity)}
                         </strong>
                       </div>
@@ -188,13 +198,15 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               <p className="cart-summary-kicker">RESUMEN</p>
               <h2>Tu pedido</h2>
               <div className="cart-summary-row">
-                <span>{hasUnpricedItems ? 'Subtotal con precio' : `Subtotal (${itemCount})`}</span>
-                <strong>{currencyFormatter.format(subtotal)}</strong>
+                <span>{hasUnavailableMxnPrices ? 'Subtotal' : `Subtotal (${itemCount})`}</span>
+                <strong>
+                  {hasUnavailableMxnPrices ? 'No disponible' : currencyFormatter.format(subtotal)}
+                </strong>
               </div>
               <div className="cart-summary-total">
                 <span>Total</span>
                 <strong>
-                  {hasUnpricedItems ? 'Por confirmar' : currencyFormatter.format(subtotal)}
+                  {hasUnavailableMxnPrices ? 'No disponible' : currencyFormatter.format(subtotal)}
                 </strong>
               </div>
               {hasUnpricedItems && (
@@ -238,7 +250,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               )}
               {paymentNotice && <p className="cart-payment-notice" role="status">{paymentNotice}</p>}
               <p className="cart-summary-note">
-                Precios en USD. Las cartas menores a $1 USD se cobran a $10 MXN por unidad; las demás se convierten con el tipo de cambio de Banxico.
+                Precios mostrados en MXN. Las cartas menores a $1 USD se cobran a $10 MXN por unidad; las demás se convierten con el tipo de cambio de Banxico.
               </p>
             </aside>
           </div>

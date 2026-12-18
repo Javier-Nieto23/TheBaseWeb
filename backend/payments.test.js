@@ -38,6 +38,33 @@ function makePool({ inventoryRows = [], orderRows = [] } = {}) {
   }
 }
 
+test('exchange rate requests share a cached Banxico response for five minutes', async () => {
+  let currentTime = new Date('2026-06-17T12:00:00.000Z')
+  let fetchCount = 0
+  const payments = new Payments({
+    pool: {},
+    banxicoToken: 'test-banxico-token',
+    now: () => currentTime,
+    fetchImplementation: async () => {
+      fetchCount += 1
+      return providerResponse({
+        bmx: { series: [{ datos: [{ dato: '20', fecha: '17/06/2026' }] }] },
+      })
+    },
+  })
+
+  const [first, concurrent] = await Promise.all([
+    payments.getExchangeRate(),
+    payments.getExchangeRate(),
+  ])
+  assert.deepEqual(first, concurrent)
+  assert.equal(fetchCount, 1)
+
+  currentTime = new Date(currentTime.getTime() + 5 * 60 * 1000 + 1)
+  await payments.getExchangeRate()
+  assert.equal(fetchCount, 2)
+})
+
 test('checkout prices string inventory IDs from the database and converts to MXN', async () => {
   const pool = makePool({
     inventoryRows: [{

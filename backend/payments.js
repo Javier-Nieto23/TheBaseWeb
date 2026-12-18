@@ -1,23 +1,12 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { convertUsdPriceToMxnCents, fromCents, toCents } from './pricing.js'
 
 const mercadoPagoApiUrl = 'https://api.mercadopago.com'
 const banxicoApiUrl = 'https://www.banxico.org.mx/SieAPIRest/service/v1/series/SF43718/datos/oportuno'
 const reservationDurationMs = 30 * 60 * 1000
-const oneDollarInCents = 100
-const underOneDollarPriceInMxnCents = 1000
+const exchangeRateCacheDurationMs = 5 * 60 * 1000
 const orderIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const paymentIdPattern = /^\d{1,32}$/
-
-function toCents(value) {
-  const amount = Number(value)
-  if (!Number.isFinite(amount) || amount < 0) return null
-  const cents = Math.round(amount * 100)
-  return Number.isSafeInteger(cents) ? cents : null
-}
-
-function fromCents(cents) {
-  return (cents / 100).toFixed(2)
-}
 
 function parseJsonResponse(response, provider) {
   return response.json().catch(() => {
@@ -106,9 +95,32 @@ export class Payments {
     this.environment = environment
     this.fetch = fetchImplementation
     this.now = now
+    this.exchangeRateCache = null
+    this.exchangeRateCacheExpiresAt = 0
+    this.exchangeRateRequest = null
   }
 
   async getExchangeRate() {
+    if (this.exchangeRateCache && this.exchangeRateCacheExpiresAt > this.now().getTime()) {
+      return this.exchangeRateCache
+    }
+
+    if (!this.exchangeRateRequest) {
+      this.exchangeRateRequest = this.fetchExchangeRate()
+        .then((exchangeRate) => {
+          this.exchangeRateCache = exchangeRate
+          this.exchangeRateCacheExpiresAt = this.now().getTime() + exchangeRateCacheDurationMs
+          return exchangeRate
+        })
+        .finally(() => {
+          this.exchangeRateRequest = null
+        })
+    }
+
+    return this.exchangeRateRequest
+  }
+
+  async fetchExchangeRate() {
     if (!this.banxicoToken) {
       throw new PaymentError(503, 'El servicio de tipo de cambio no está configurado.')
     }
@@ -179,18 +191,19 @@ export class Payments {
         const item = inventoryById.get(requestedItem.id)
         const quantity = requestedItem.quantity
         const unitUsdCents = toCents(item.foil ? item.foil_price : item.market_price)
+        const unitMxnCents = convertUsdPriceToMxnCents(
+          item.foil ? item.foil_price : item.market_price,
+          exchangeRate.rate,
+        )
         if (
           !Number.isSafeInteger(item.quantity) ||
           item.quantity < quantity ||
           unitUsdCents === null ||
-          unitUsdCents <= 0
+          unitMxnCents === null
         ) {
           throw new PaymentError(409, 'El precio o las existencias de un artículo cambiaron. Actualiza el carrito.')
         }
 
-        const unitMxnCents = unitUsdCents < oneDollarInCents
-          ? underOneDollarPriceInMxnCents
-          : Math.round((unitUsdCents / 100) * exchangeRate.rate * 100)
         const lineUsdCents = unitUsdCents * quantity
         const lineMxnCents = unitMxnCents * quantity
         if (

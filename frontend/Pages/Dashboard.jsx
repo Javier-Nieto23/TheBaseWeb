@@ -8,7 +8,7 @@ import pikachuCard from '../images/hires.png'
 const inventoryPageSize = 12
 const currencyFormatter = new Intl.NumberFormat('es-MX', {
   style: 'currency',
-  currency: 'USD',
+  currency: 'MXN',
 })
 
 const communityImages = Object.entries(
@@ -117,10 +117,9 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
   const name = card.card_name?.trim() || card.name
   const setName = card.set_name || card.expansion || card.set_code
   const setDetails = [setName, card.collector_number].filter(Boolean).join(' · ')
-  const selectedPrice = card.foil ? card.foil_price : card.market_price
-  const price = selectedPrice === null || selectedPrice === undefined
+  const price = card.price_mxn === null || card.price_mxn === undefined
     ? null
-    : Number(selectedPrice)
+    : Number(card.price_mxn)
   const quantity =
     Number.isSafeInteger(card.quantity) && card.quantity >= 0 ? card.quantity : null
   const isOutOfStock = quantity === 0
@@ -156,7 +155,7 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
           <span>{card.type_line || card.rarity || card.tcg}</span>
           {price !== null && Number.isFinite(price)
             ? <strong>{currencyFormatter.format(price)}</strong>
-            : <span className="price-unavailable">Precio por confirmar</span>}
+            : <span className="price-unavailable">Precio MXN no disponible</span>}
         </div>
         <p className={`product-stock${isOutOfStock ? ' is-out-of-stock' : ''}`}>
           {quantity === null

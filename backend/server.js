@@ -4,6 +4,7 @@ import { Auth, AuthError } from './auth.js'
 import { pool } from './database.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
+import { convertUsdPriceToMxnCents, fromCents } from './pricing.js'
 
 const app = express()
 const port = Number(process.env.PORT || 3001)
@@ -252,8 +253,29 @@ app.get('/api/cards', async (request, response) => {
       ),
     ])
 
+    let exchangeRate = null
+    if (cardsResult.rows.length > 0) {
+      try {
+        exchangeRate = await payments.getExchangeRate()
+      } catch (error) {
+        console.error('Inventory price conversion failed:', error.message)
+      }
+    }
+
+    const items = cardsResult.rows.map((card) => {
+      const selectedPrice = card.foil ? card.foil_price : card.market_price
+      const priceMxnCents = exchangeRate
+        ? convertUsdPriceToMxnCents(selectedPrice, exchangeRate.rate)
+        : null
+      return {
+        ...card,
+        price_mxn: priceMxnCents === null ? null : fromCents(priceMxnCents),
+      }
+    })
+
     response.json({
-      items: cardsResult.rows,
+      items,
+      exchangeRateDate: exchangeRate?.date || null,
       page,
       limit,
       total: countResult.rows[0].total,
