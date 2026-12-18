@@ -24,10 +24,10 @@ function quoteIdentifier(identifier) {
   return `"${identifier.replaceAll('"', '""')}"`
 }
 
-async function getColumnNames(pool, tableName) {
+async function getColumns(pool, tableName) {
   const result = await pool.query(
     `
-      SELECT column_name
+      SELECT column_name, is_nullable, column_default, is_identity, is_generated
       FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = $1
       ORDER BY ordinal_position
@@ -39,16 +39,25 @@ async function getColumnNames(pool, tableName) {
     throw new Error(`Required table public.${tableName} does not exist.`)
   }
 
-  return result.rows.map((row) => row.column_name)
+  return result.rows
 }
 
 async function migrateTable(sourcePool, targetClient, { name, key }) {
-  const sourceColumns = await getColumnNames(sourcePool, name)
-  const targetColumns = await getColumnNames(targetClient, name)
-  if (
-    sourceColumns.length !== targetColumns.length ||
-    sourceColumns.some((column, index) => column !== targetColumns[index])
-  ) {
+  const sourceColumnInfo = await getColumns(sourcePool, name)
+  const targetColumnInfo = await getColumns(targetClient, name)
+  const sourceColumns = sourceColumnInfo.map((column) => column.column_name)
+  const sourceColumnNames = new Set(sourceColumns)
+  const targetColumnNames = new Set(targetColumnInfo.map((column) => column.column_name))
+  const sourceColumnsMissingFromTarget = sourceColumns.filter((column) => !targetColumnNames.has(column))
+  const targetColumnsMissingFromSource = targetColumnInfo.filter((column) => (
+    !sourceColumnNames.has(column.column_name)
+    && column.is_nullable === 'NO'
+    && column.column_default === null
+    && column.is_identity !== 'YES'
+    && column.is_generated === 'NEVER'
+  ))
+
+  if (sourceColumnsMissingFromTarget.length > 0 || targetColumnsMissingFromSource.length > 0) {
     throw new Error(`The local and Railway schemas differ for public.${name}.`)
   }
 

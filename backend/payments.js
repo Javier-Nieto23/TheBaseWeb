@@ -148,7 +148,14 @@ export class Payments {
       const ids = cartItems.map((item) => item.id)
       const inventory = await client.query(
         `
-          SELECT id, name, card_name, market_price::text AS market_price, quantity
+          SELECT
+            id,
+            name,
+            card_name,
+            market_price::text AS market_price,
+            foil_price::text AS foil_price,
+            foil,
+            quantity
           FROM public.magic_inventory
           WHERE id = ANY($1::bigint[])
           ORDER BY id
@@ -169,7 +176,7 @@ export class Payments {
       for (const requestedItem of cartItems) {
         const item = inventoryById.get(requestedItem.id)
         const quantity = requestedItem.quantity
-        const unitUsdCents = toCents(item.market_price)
+        const unitUsdCents = toCents(item.foil ? item.foil_price : item.market_price)
         if (
           !Number.isSafeInteger(item.quantity) ||
           item.quantity < quantity ||
@@ -196,6 +203,7 @@ export class Payments {
           id: requestedItem.id,
           title,
           quantity,
+          foil: item.foil === true,
           unitUsdCents,
           unitMxnCents,
         })
@@ -234,9 +242,9 @@ export class Payments {
         await client.query(
           `
             INSERT INTO public.payment_order_items (
-              order_id, inventory_id, title, quantity, unit_price_usd, unit_price_mxn
+              order_id, inventory_id, title, quantity, unit_price_usd, unit_price_mxn, foil
             )
-            VALUES ($1, $2, $3, $4, $5, $6)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
           `,
           [
             orderId,
@@ -245,6 +253,7 @@ export class Payments {
             item.quantity,
             fromCents(item.unitUsdCents),
             fromCents(item.unitMxnCents),
+            item.foil,
           ],
         )
       }

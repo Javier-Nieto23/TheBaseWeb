@@ -117,9 +117,10 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
   const name = card.card_name?.trim() || card.name
   const setName = card.set_name || card.expansion || card.set_code
   const setDetails = [setName, card.collector_number].filter(Boolean).join(' · ')
-  const price = card.market_price === null || card.market_price === undefined
+  const selectedPrice = card.foil ? card.foil_price : card.market_price
+  const price = selectedPrice === null || selectedPrice === undefined
     ? null
-    : Number(card.market_price)
+    : Number(selectedPrice)
   const quantity =
     Number.isSafeInteger(card.quantity) && card.quantity >= 0 ? card.quantity : null
   const isOutOfStock = quantity === 0
@@ -130,7 +131,7 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
       <div className="product-image-wrap">
         <InventoryCardImage card={card} name={name} />
         <span className="product-badge">
-          {isOutOfStock ? 'AGOTADA' : card.rarity || card.tcg || 'CARTA'}
+          {isOutOfStock ? 'AGOTADA' : card.foil ? 'FOIL' : card.rarity || card.tcg || 'CARTA'}
         </span>
         <button
           aria-label={

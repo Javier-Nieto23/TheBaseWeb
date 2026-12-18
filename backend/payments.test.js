@@ -93,6 +93,78 @@ test('checkout prices string inventory IDs from the database and converts to MXN
   assert.ok(pool.statements.some(({ sql }) => sql.includes('SET preference_id = $1')))
 })
 
+test('checkout uses the foil price and records the inventory foil flag', async () => {
+  const pool = makePool({
+    inventoryRows: [{
+      id: '42',
+      name: 'Foil card',
+      card_name: 'Foil card',
+      market_price: '10.00',
+      foil_price: '15.00',
+      foil: true,
+      quantity: 3,
+    }],
+  })
+  const providerCalls = []
+  const payments = new Payments({
+    pool,
+    accessToken: 'test-access-token',
+    banxicoToken: 'test-banxico-token',
+    fetchImplementation: async (url, options) => {
+      providerCalls.push({ url, options })
+      if (url.includes('banxico.org.mx')) {
+        return providerResponse({
+          bmx: { series: [{ datos: [{ dato: '20', fecha: '17/06/2026' }] }] },
+        })
+      }
+
+      return providerResponse({
+        id: 'preference-foil',
+        sandbox_init_point: 'https://sandbox.mercadopago.com.mx/checkout/foil',
+      })
+    },
+  })
+
+  const result = await payments.createCheckout(
+    { id: 7, email: 'player@example.com' },
+    { items: [{ id: '42', quantity: 1, market_price: 0.01, foil: false }] },
+  )
+
+  const preference = JSON.parse(providerCalls[1].options.body)
+  const orderItemInsert = pool.statements.find(({ sql }) => (
+    sql.includes('INSERT INTO public.payment_order_items')
+  ))
+  assert.equal(result.totalUsd, '15.00')
+  assert.equal(preference.items[0].unit_price, 300)
+  assert.equal(orderItemInsert.values[6], true)
+})
+
+test('checkout rejects a foil item without a foil price instead of using market price', async () => {
+  const pool = makePool({
+    inventoryRows: [{
+      id: '42',
+      name: 'Unpriced foil card',
+      card_name: 'Unpriced foil card',
+      market_price: '10.00',
+      foil_price: null,
+      foil: true,
+      quantity: 3,
+    }],
+  })
+  const payments = new Payments({ pool, accessToken: 'test-access-token' })
+
+  await assert.rejects(
+    payments.reserveOrder(
+      { id: 7 },
+      [{ id: 42, quantity: 1 }],
+      { rate: 20, date: '17/06/2026' },
+    ),
+    (error) => error.status === 409,
+  )
+  assert.ok(pool.statements.some(({ sql }) => sql === 'ROLLBACK'))
+  assert.ok(!pool.statements.some(({ sql }) => sql.includes('INSERT INTO public.payment_orders')))
+})
+
 test('approved Mercado Pago notification marks a valid pending order paid', async () => {
   const orderId = 'c052c76c-8a7a-4f4a-9c2a-a631424fa001'
   const pool = makePool({

@@ -13,11 +13,12 @@ function getCardName(item) {
 }
 
 function getUnitPrice(item) {
-  if (item.market_price === null || item.market_price === undefined) {
+  const selectedPrice = item.foil ? item.foil_price : item.market_price
+  if (selectedPrice === null || selectedPrice === undefined) {
     return null
   }
 
-  const price = Number(item.market_price)
+  const price = Number(selectedPrice)
   return Number.isFinite(price) && price >= 0 ? price : null
 }
 
@@ -131,7 +132,10 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                       <div className="cart-item-copy">
                         <p>{setName || 'Magic: The Gathering'}</p>
                         <h2>{name}</h2>
-                        <span>{item.rarity || item.type_line || 'Carta individual'}</span>
+                        <span>
+                          {item.foil ? 'Foil · ' : ''}
+                          {item.rarity || item.type_line || 'Carta individual'}
+                        </span>
                       </div>
                       <div className="cart-item-controls">
                         <div className="cart-quantity">

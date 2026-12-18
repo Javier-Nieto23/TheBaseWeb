@@ -35,6 +35,50 @@ CREATE TABLE IF NOT EXISTS public.magic_inventory (
 ALTER TABLE public.magic_inventory
 ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 0;
 
+ALTER TABLE public.magic_inventory
+ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.magic_cards (
+  id BIGSERIAL PRIMARY KEY,
+  tcg VARCHAR(30) NOT NULL,
+  external_id VARCHAR(100) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  card_name VARCHAR(255),
+  set_code VARCHAR(20),
+  expansion VARCHAR(20),
+  set_name VARCHAR(255),
+  collector_number VARCHAR(50),
+  series VARCHAR(50),
+  rarity VARCHAR(50),
+  mana_cost VARCHAR(255),
+  type_line TEXT,
+  oracle_text TEXT,
+  power VARCHAR(20),
+  toughness VARCHAR(20),
+  colors JSONB,
+  color_identity JSONB,
+  keywords JSONB,
+  image_url TEXT,
+  image_small_url TEXT,
+  image_normal_url TEXT,
+  image_large_url TEXT,
+  scryfall_uri TEXT,
+  released_at DATE,
+  market_price DECIMAL(12,2),
+  foil_price DECIMAL(12,2),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (tcg, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS magic_cards_name_idx
+  ON public.magic_cards (name);
+
+CREATE TABLE IF NOT EXISTS public.magic_catalog_sync (
+  name VARCHAR(100) PRIMARY KEY,
+  last_synced_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS public.users (
   id SERIAL PRIMARY KEY,
   username VARCHAR(100) NOT NULL UNIQUE,
@@ -114,8 +158,12 @@ CREATE TABLE IF NOT EXISTS public.payment_order_items (
   title VARCHAR(255) NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
   unit_price_usd NUMERIC(12, 2) NOT NULL,
-  unit_price_mxn NUMERIC(12, 2) NOT NULL
+  unit_price_mxn NUMERIC(12, 2) NOT NULL,
+  foil BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+ALTER TABLE public.payment_order_items
+  ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS payment_order_items_order_idx
   ON public.payment_order_items (order_id);

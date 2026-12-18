@@ -2,6 +2,7 @@ import express from 'express'
 import { OAuth2Client } from 'google-auth-library'
 import { Auth, AuthError } from './auth.js'
 import { pool } from './database.js'
+import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
 
 const app = express()
@@ -238,6 +239,7 @@ app.get('/api/cards', async (request, response) => {
             image_large_url,
             market_price,
             foil_price,
+            foil,
             quantity,
             released_at
           FROM public.magic_inventory
@@ -281,8 +283,24 @@ const reservationCleanupInterval = setInterval(releaseExpiredReservations, 60_00
 reservationCleanupInterval.unref()
 releaseExpiredReservations()
 
+async function refreshMagicCatalog() {
+  try {
+    const result = await syncMagicCatalog(pool)
+    if (result.status === 'updated') {
+      console.log(`Scryfall catalog synchronized: ${result.cards} card(s) across ${result.pages} page(s).`)
+    }
+  } catch (error) {
+    console.error('Scryfall catalog synchronization failed:', error.message)
+  }
+}
+
+const magicCatalogSyncInterval = setInterval(refreshMagicCatalog, 24 * 60 * 60 * 1000)
+magicCatalogSyncInterval.unref()
+refreshMagicCatalog()
+
 function shutdown() {
   clearInterval(reservationCleanupInterval)
+  clearInterval(magicCatalogSyncInterval)
   server.close((error) => {
     if (error) {
       console.error('Backend shutdown failed:', error.message)
