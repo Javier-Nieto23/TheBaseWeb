@@ -6,6 +6,9 @@ import { PaymentError, Payments } from './payments.js'
 
 const app = express()
 const port = Number(process.env.PORT || 3001)
+const frontendOrigin = process.env.FRONTEND_URL?.trim()
+  ? new URL(process.env.FRONTEND_URL.trim()).origin
+  : ''
 const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || ''
 const googleAuthClient = googleClientId ? new OAuth2Client(googleClientId) : null
 const auth = new Auth({ pool, googleAuthClient, googleClientId })
@@ -20,6 +23,22 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 app.disable('x-powered-by')
+app.use((request, response, next) => {
+  const origin = request.get('origin')
+  if (frontendOrigin && origin === frontendOrigin) {
+    response.setHeader('Access-Control-Allow-Origin', frontendOrigin)
+    response.setHeader('Access-Control-Allow-Credentials', 'true')
+    response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    response.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    response.setHeader('Vary', 'Origin')
+
+    if (request.method === 'OPTIONS') {
+      response.sendStatus(204)
+      return
+    }
+  }
+  next()
+})
 app.use(express.json({ limit: '10kb' }))
 
 function parsePageParameter(value, defaultValue, maximum) {

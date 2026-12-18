@@ -169,7 +169,7 @@ export class Auth {
       `${sessionCookieName}=${token}`,
       'Path=/',
       'HttpOnly',
-      'SameSite=Lax',
+      this.secureCookies ? 'SameSite=None' : 'SameSite=Lax',
       `Max-Age=${maxAgeSeconds}`,
     ]
     if (this.secureCookies) attributes.push('Secure')

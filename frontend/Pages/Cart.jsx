@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { apiFetch } from '../api.js'
 import logo from '../images/logo.png'
 import './Cart.css'
 
@@ -36,7 +37,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
     setPaymentNotice('')
 
     try {
-      const response = await fetch('/api/payments/checkout', {
+      const response = await apiFetch('/api/payments/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

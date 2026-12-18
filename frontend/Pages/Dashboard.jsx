@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { apiFetch } from '../api.js'
 import logo from '../images/logo.png'
 import spiderManCard from '../images/images.jpg'
 import yamatoCard from '../images/images (1).jpg'
@@ -40,7 +41,7 @@ async function fetchInventoryPage(search, page, signal) {
     parameters.set('search', search)
   }
 
-  const response = await fetch(`/api/cards?${parameters}`, { signal })
+  const response = await apiFetch(`/api/cards?${parameters}`, { signal })
   if (!response.ok) {
     throw new Error(`Inventory request failed with status ${response.status}.`)
   }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { apiFetch } from './api.js'
 import Dashboard from './Pages/Dashboard.jsx'
 import Cart from './Pages/Cart.jsx'
 import Login from './Pages/Login.jsx'
@@ -23,7 +24,7 @@ function App() {
 
     async function restoreSession() {
       try {
-        const response = await fetch('/api/auth/me')
+        const response = await apiFetch('/api/auth/me')
         const data = await response.json()
         if (!response.ok) {
           throw new Error(data.error || 'No se pudo consultar la sesión.')
@@ -61,7 +62,7 @@ function App() {
     let isActive = true
     async function checkPaymentOrder() {
       try {
-        const response = await fetch(`/api/payments/orders/${encodeURIComponent(orderId)}`)
+        const response = await apiFetch(`/api/payments/orders/${encodeURIComponent(orderId)}`)
         const data = await response.json()
         if (!response.ok) {
           throw new Error(data.error || 'No se pudo consultar el pedido.')
@@ -167,7 +168,7 @@ function App() {
 
   async function handleSignOut() {
     try {
-      const response = await fetch('/api/auth/logout', { method: 'POST' })
+      const response = await apiFetch('/api/auth/logout', { method: 'POST' })
       if (!response.ok) {
         throw new Error('El servidor no pudo cerrar la sesión.')
       }

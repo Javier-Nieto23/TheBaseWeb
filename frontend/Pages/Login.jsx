@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { apiFetch } from '../api.js'
 import logo from '../images/logo.png'
 
 let initializedGoogleClientId = null
@@ -81,7 +82,7 @@ function Login({ onBack, onSignIn }) {
     setAuthError('')
 
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         isRegistering ? '/api/auth/register' : '/api/auth/login',
         {
           method: 'POST',
@@ -132,7 +133,7 @@ function Login({ onBack, onSignIn }) {
     setGoogleError('')
 
     try {
-      const response = await fetch('/api/auth/google', {
+      const response = await apiFetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential }),
@@ -181,7 +182,7 @@ function Login({ onBack, onSignIn }) {
     setGoogleConfirming(true)
     setGoogleError('')
     try {
-      const response = await fetch('/api/auth/google/confirm', {
+      const response = await apiFetch('/api/auth/google/confirm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential: googleConfirmation.credential }),
@@ -221,7 +222,7 @@ function Login({ onBack, onSignIn }) {
       setGoogleError('')
 
       try {
-        const configResponse = await fetch('/api/auth/google/config')
+        const configResponse = await apiFetch('/api/auth/google/config')
         const config = await configResponse.json()
 
         if (!configResponse.ok) {
