@@ -8,11 +8,11 @@
     "dev:backend": "node --watch backend/server.js",
     "db:setup": "node backend/setup-database.js",
     "db:migrate:railway": "node backend/migrate-to-railway.js",
-    "prestart:backend": "npm run db:setup",
+    "start": "npm run start:backend",
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "start:backend": "node backend/server.js"
+    "start:backend": "npm run db:setup && node backend/server.js"
   },
   "dependencies": {
     "dotenv": "^18.0.10",
