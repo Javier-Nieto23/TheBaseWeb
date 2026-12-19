@@ -6,6 +6,7 @@ import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
 import { convertUsdPriceToMxnCents, fromCents } from './pricing.js'
 import { TcgCsvClient, TcgCsvError, syncTcgCsvCatalog } from './tcgcsv-catalog.js'
+import { getSearchTermGroups } from '../shared/product-search.js'
 
 const app = express()
 const port = Number(process.env.PORT || 3001)
@@ -67,6 +68,21 @@ function parsePageParameter(value, defaultValue, maximum) {
   return Number.isSafeInteger(parsed) && parsed > 0
     ? Math.min(parsed, maximum)
     : null
+}
+
+function buildSearchConditions(search, columns, queryParameters) {
+  return getSearchTermGroups(search)
+    .map((termGroup) => {
+      const placeholders = termGroup.map((term) => {
+        queryParameters.push(`%${term}%`)
+        return `$${queryParameters.length}`
+      })
+      const conditions = columns.flatMap((column) => (
+        placeholders.map((placeholder) => `${column} ILIKE ${placeholder}`)
+      ))
+      return `(${conditions.join(' OR ')})`
+    })
+    .join(' AND ')
 }
 
 function respondAuthError(response, error, context, fallbackMessage) {
@@ -332,20 +348,13 @@ app.get('/api/cards', async (request, response) => {
     return
   }
 
-  const trimmedSearch = search.trim()
   const queryParameters = []
-  let whereClause = ''
-
-  if (trimmedSearch) {
-    queryParameters.push(`%${trimmedSearch}%`)
-    whereClause = `
-      WHERE name ILIKE $1
-        OR card_name ILIKE $1
-        OR set_name ILIKE $1
-        OR set_code ILIKE $1
-        OR collector_number ILIKE $1
-    `
-  }
+  const searchConditions = buildSearchConditions(
+    search,
+    ['name', 'card_name', 'set_name', 'set_code', 'collector_number'],
+    queryParameters,
+  )
+  const whereClause = searchConditions ? `WHERE ${searchConditions}` : ''
 
   const limitParameter = queryParameters.length + 1
   const offsetParameter = queryParameters.length + 2
@@ -447,18 +456,19 @@ app.get('/api/sealed-products', async (request, response) => {
 
   const queryParameters = []
   let whereClause = 'WHERE inventory.active = TRUE AND catalog.source_active = TRUE'
-  const trimmedSearch = search.trim()
-  if (trimmedSearch) {
-    queryParameters.push(`%${trimmedSearch}%`)
-    whereClause += `
-      AND (
-        catalog.name ILIKE $1
-        OR catalog.tcg_name ILIKE $1
-        OR catalog.set_name ILIKE $1
-        OR catalog.product_type ILIKE $1
-        OR catalog.description ILIKE $1
-      )
-    `
+  const searchConditions = buildSearchConditions(
+    search,
+    [
+      'catalog.name',
+      'catalog.tcg_name',
+      'catalog.set_name',
+      'catalog.product_type',
+      'catalog.description',
+    ],
+    queryParameters,
+  )
+  if (searchConditions) {
+    whereClause += ` AND ${searchConditions}`
   }
   if (category === 'commander') {
     queryParameters.push('%Commander Deck%')

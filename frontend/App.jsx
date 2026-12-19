@@ -13,6 +13,8 @@ function App() {
   const [page, setPage] = useState('dashboard')
   const [signedIn, setSignedIn] = useState(false)
   const [signedInUser, setSignedInUser] = useState(null)
+  const [isSigningOut, setIsSigningOut] = useState(false)
+  const [isSignOutPending, setIsSignOutPending] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
   const [authError, setAuthError] = useState('')
   const [paymentNotice, setPaymentNotice] = useState('')
@@ -173,12 +175,15 @@ function App() {
   }
 
   async function handleSignOut() {
+    setIsSignOutPending(true)
     try {
       const response = await apiFetch('/api/auth/logout', { method: 'POST' })
       if (!response.ok) {
         throw new Error('El servidor no pudo cerrar la sesión.')
       }
 
+      setIsSigningOut(true)
+      await new Promise((resolve) => window.setTimeout(resolve, 300))
       setSignedIn(false)
       setSignedInUser(null)
       setAuthError('')
@@ -186,6 +191,9 @@ function App() {
     } catch (error) {
       console.error('Sign-out failed:', error.message)
       setAuthError('No se pudo cerrar la sesión. Inténtalo de nuevo.')
+    } finally {
+      setIsSigningOut(false)
+      setIsSignOutPending(false)
     }
   }
 
@@ -232,6 +240,8 @@ function App() {
       onClearAuthError={clearAuthError}
       onOpenCart={() => setPage('cart')}
       onSignOut={handleSignOut}
+      isSigningOut={isSigningOut}
+      isSignOutPending={isSignOutPending}
       onSignIn={() => setPage('login')}
       signedInUser={signedInUser}
       signedIn={signedIn}

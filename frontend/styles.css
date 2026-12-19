@@ -231,6 +231,18 @@ input:focus-visible {
   color: var(--gold-light);
 }
 
+.account-button.account-signing-out {
+  animation: account-sign-out .3s ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes account-sign-out {
+  to {
+    opacity: 0;
+    transform: translateY(-7px) scale(.94);
+  }
+}
+
 .cart-count {
   position: absolute;
   top: -5px;
@@ -381,25 +393,33 @@ h2 em,
 }
 
 .proof-avatars span {
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  margin-left: -5px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: block;
+  margin-left: -8px;
+  overflow: hidden;
   border: 2px solid var(--bg);
   border-radius: 50%;
-  color: #201c12;
-  background: #b78e4d;
-  font-size: 10px;
 }
 
 .proof-avatars span:first-child {
   margin-left: 0;
-  background: #d0c1a0;
+  z-index: 3;
+}
+
+.proof-avatars span:nth-child(2) {
+  z-index: 2;
 }
 
 .proof-avatars span:last-child {
-  background: #8e8674;
+  z-index: 1;
+}
+
+.proof-avatars svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .hero-proof p {
@@ -2351,19 +2371,6 @@ h2 em,
   border-bottom-color: rgba(255, 255, 255, .55);
 }
 
-.proof-avatars span {
-  color: #222;
-  background: #999;
-}
-
-.proof-avatars span:first-child {
-  background: #fff;
-}
-
-.proof-avatars span:last-child {
-  background: #f20d18;
-}
-
 .hero-proof p {
   color: #aaa;
 }
@@ -2689,9 +2696,9 @@ h2 em,
   }
 
   .proof-avatars span {
-    width: 28px;
-    height: 28px;
-    font-size: 11px;
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
   }
 
   .category-strip h2,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../api.js'
+import { getProductSearchIntent } from '../../shared/product-search.js'
 import logo from '../images/logo.png'
 import spiderManCard from '../images/images.jpg'
 import yamatoCard from '../images/images (1).jpg'
@@ -188,6 +189,8 @@ function Dashboard({
   onOpenCart,
   onSignIn,
   onSignOut,
+  isSigningOut,
+  isSignOutPending,
   signedIn,
   signedInUser,
   onOpenAdmin,
@@ -212,6 +215,9 @@ function Dashboard({
       item.cartQuantity,
     ]),
   )
+  const searchIntent = getProductSearchIntent(query)
+  const activeProductType = searchIntent?.productType || productType
+  const activeProductCategory = searchIntent ? searchIntent.category : productCategory
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
@@ -232,8 +238,8 @@ function Dashboard({
           query.trim(),
           1,
           controller.signal,
-          productType,
-          productCategory,
+          activeProductType,
+          activeProductCategory,
         )
         setInventoryCards(data.items)
         setInventoryTotal(data.total)
@@ -255,9 +261,25 @@ function Dashboard({
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [productType, productCategory, query, reloadInventory])
+  }, [
+    activeProductCategory,
+    activeProductType,
+    productCategory,
+    productType,
+    query,
+    reloadInventory,
+  ])
 
   function selectProductType(nextProductType, nextProductCategory = '') {
+    if (
+      searchIntent
+      && (
+        searchIntent.productType !== nextProductType
+        || searchIntent.category !== nextProductCategory
+      )
+    ) {
+      setQuery('')
+    }
     if (productType === nextProductType && productCategory === nextProductCategory) return
     loadMoreController.current?.abort()
     setProductType(nextProductType)
@@ -283,8 +305,8 @@ function Dashboard({
         query.trim(),
         nextPage,
         controller.signal,
-        productType,
-        productCategory,
+        activeProductType,
+        activeProductCategory,
       )
       setInventoryCards((currentCards) => [...currentCards, ...data.items])
       setInventoryPage(data.page)
@@ -359,7 +381,7 @@ function Dashboard({
                 setInventoryError('')
               }}
               maxLength={100}
-              placeholder="Buscar cartas, sets..."
+              placeholder="Buscar cartas, singles, sobres o decks..."
               type="search"
               value={query}
             />
@@ -367,14 +389,19 @@ function Dashboard({
           </form>
           <button
             aria-label={signedIn
-              ? `Cerrar sesión de ${signedInUser?.fullName || signedInUser?.username || 'tu cuenta'}`
+              ? isSigningOut || isSignOutPending
+                ? 'Cerrando sesión'
+                : `Cerrar sesión de ${signedInUser?.fullName || signedInUser?.username || 'tu cuenta'}`
               : 'Ingresar'}
-            className="icon-button account-button"
+            className={`icon-button account-button${isSigningOut ? ' account-signing-out' : ''}`}
+            disabled={isSigningOut || isSignOutPending}
             onClick={signedIn ? onSignOut : onSignIn}
             type="button"
           >
             <Icon name="user" />
-            <span>{signedIn ? 'Cerrar sesión' : 'Ingresar'}</span>
+            <span>
+              {isSigningOut || isSignOutPending ? 'Cerrando sesión…' : signedIn ? 'Cerrar sesión' : 'Ingresar'}
+            </span>
           </button>
           {signedInUser?.role === 'admin' && (
             <button
@@ -426,8 +453,39 @@ function Dashboard({
               <a className="button button-quiet" href="#colecciones">Ver novedades</a>
             </div>
             <div className="hero-proof">
-              <div className="proof-avatars"><span>✦</span><span>◈</span><span>◎</span></div>
-              <p><strong>+2,400</strong> jugadores ya encontraron su carta</p>
+              <div aria-hidden="true" className="proof-avatars">
+                <span className="proof-avatar">
+                  <svg viewBox="0 0 40 40">
+                    <circle cx="20" cy="20" r="20" fill="#c7d8d1" />
+                    <path d="M4 40c1-8 7-12 16-12s15 4 16 12" fill="#4a6470" />
+                    <path d="M11 18c0-8 4-12 10-12s9 5 9 12v4H11z" fill="#453b36" />
+                    <ellipse cx="20" cy="20" rx="8" ry="10" fill="#d99d78" />
+                    <path d="M12 17c1-8 5-11 10-11s8 3 9 9c-4-1-7-4-9-6-2 4-5 6-10 8" fill="#453b36" />
+                    <path d="M17 21h.1m6 0h.1" stroke="#382d29" strokeLinecap="round" strokeWidth="1.5" />
+                  </svg>
+                </span>
+                <span className="proof-avatar">
+                  <svg viewBox="0 0 40 40">
+                    <circle cx="20" cy="20" r="20" fill="#dfc5ae" />
+                    <path d="M3 40c1-8 7-12 17-12s15 4 17 12" fill="#99724e" />
+                    <path d="M10 19c0-9 4-13 10-13 7 0 11 5 10 14l-2 5H12z" fill="#292b32" />
+                    <ellipse cx="20" cy="20" rx="8" ry="10" fill="#8d513a" />
+                    <path d="M12 17c0-8 4-12 9-12 6 0 10 4 10 11-4-1-8-4-10-7-2 4-5 6-9 8" fill="#292b32" />
+                    <path d="M17 21h.1m6 0h.1" stroke="#301d18" strokeLinecap="round" strokeWidth="1.5" />
+                  </svg>
+                </span>
+                <span className="proof-avatar">
+                  <svg viewBox="0 0 40 40">
+                    <circle cx="20" cy="20" r="20" fill="#c9cbe0" />
+                    <path d="M3 40c1-8 7-12 17-12s15 4 17 12" fill="#6a637f" />
+                    <path d="M10 19c0-9 4-13 10-13 7 0 11 5 10 14l-2 5H12z" fill="#8d5b39" />
+                    <ellipse cx="20" cy="20" rx="8" ry="10" fill="#efc49e" />
+                    <path d="M12 17c0-8 4-12 9-12 6 0 10 4 10 11-4-1-8-4-10-7-2 4-5 6-9 8" fill="#8d5b39" />
+                    <path d="M17 21h.1m6 0h.1" stroke="#382d29" strokeLinecap="round" strokeWidth="1.5" />
+                  </svg>
+                </span>
+              </div>
+              <p>Un espacio para quienes viven el juego</p>
             </div>
           </div>
           <div
@@ -471,7 +529,7 @@ function Dashboard({
           <div className="category-list">
             {categories.map((category, index) => (
               <button
-                aria-pressed={index === 2 ? productCategory === 'commander' : undefined}
+                aria-pressed={index === 2 ? activeProductCategory === 'commander' : undefined}
                 className={`category-tile category-${index + 1}`}
                 key={category}
                 onClick={() => {
@@ -494,16 +552,16 @@ function Dashboard({
           <div className="section-heading">
             <div>
               <span className="section-kicker">
-                {productCategory === 'commander'
+                {activeProductCategory === 'commander'
                   ? 'DECKS COMMANDER'
-                  : productType === 'sealed'
+                  : activeProductType === 'sealed'
                     ? 'PRODUCTOS SELLADOS'
                     : 'CARTAS EN INVENTARIO'}
               </span>
               <h2>
-                {productCategory === 'commander'
+                {activeProductCategory === 'commander'
                   ? <>Encuentra tu próximo <em>deck Commander</em></>
-                  : productType === 'sealed'
+                  : activeProductType === 'sealed'
                   ? <>Encuentra tu próximo <em>producto</em></>
                   : <>Encuentra tu próxima <em>carta</em></>}
               </h2>
@@ -515,16 +573,16 @@ function Dashboard({
           <div className="filter-row">
             <div aria-label="Tipo de producto" className="filter-tabs" role="group">
               <button
-                aria-pressed={productType === 'cards'}
-                className={productType === 'cards' ? 'filter-active' : ''}
+                aria-pressed={activeProductType === 'cards'}
+                className={activeProductType === 'cards' ? 'filter-active' : ''}
                 onClick={() => selectProductType('cards')}
                 type="button"
               >
                 Singles
               </button>
               <button
-                aria-pressed={productType === 'sealed'}
-                className={productType === 'sealed' ? 'filter-active' : ''}
+                aria-pressed={activeProductType === 'sealed'}
+                className={activeProductType === 'sealed' ? 'filter-active' : ''}
                 onClick={() => selectProductType('sealed')}
                 type="button"
               >
@@ -535,9 +593,9 @@ function Dashboard({
               {inventoryLoading
                 ? 'Cargando productos...'
                 : `${inventoryTotal} ${
-                  productCategory === 'commander'
+                  activeProductCategory === 'commander'
                     ? 'decks Commander'
-                    : productType === 'sealed'
+                    : activeProductType === 'sealed'
                       ? 'productos'
                       : 'cartas'
                 }`}
@@ -593,7 +651,7 @@ function Dashboard({
                 >
                   {loadingMore
                     ? 'Cargando...'
-                    : `Cargar más ${productType === 'sealed' ? 'productos' : 'cartas'}`}
+                    : `Cargar más ${activeProductType === 'sealed' ? 'productos' : 'cartas'}`}
                 </button>
               )}
             </>
@@ -603,9 +661,9 @@ function Dashboard({
               <p>
                 {query.trim()
                   ? 'No encontramos productos con esa búsqueda.'
-                  : productCategory === 'commander'
+                  : activeProductCategory === 'commander'
                     ? 'Aún no hay decks Commander disponibles.'
-                    : productType === 'sealed'
+                    : activeProductType === 'sealed'
                     ? 'Aún no hay productos sellados disponibles.'
                     : 'Aún no hay cartas agregadas al inventario.'}
               </p>
