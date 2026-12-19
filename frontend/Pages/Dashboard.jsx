@@ -31,7 +31,7 @@ const heroCards = [
   { id: 'pikachu', name: 'Pikachu', image: pikachuCard },
 ]
 
-async function fetchInventoryPage(search, page, signal, productType) {
+async function fetchInventoryPage(search, page, signal, productType, productCategory) {
   const parameters = new URLSearchParams({
     page: String(page),
     limit: String(inventoryPageSize),
@@ -39,6 +39,9 @@ async function fetchInventoryPage(search, page, signal, productType) {
 
   if (search) {
     parameters.set('search', search)
+  }
+  if (productType === 'sealed' && productCategory) {
+    parameters.set('category', productCategory)
   }
 
   const endpoint = productType === 'sealed' ? '/api/sealed-products' : '/api/cards'
@@ -191,6 +194,7 @@ function Dashboard({
 }) {
   const [query, setQuery] = useState('')
   const [productType, setProductType] = useState('cards')
+  const [productCategory, setProductCategory] = useState('')
   const [frontCardIndex, setFrontCardIndex] = useState(1)
   const [notice, setNotice] = useState('')
   const [inventoryCards, setInventoryCards] = useState([])
@@ -224,7 +228,13 @@ function Dashboard({
     const controller = new AbortController()
     const timeout = window.setTimeout(async () => {
       try {
-        const data = await fetchInventoryPage(query.trim(), 1, controller.signal, productType)
+        const data = await fetchInventoryPage(
+          query.trim(),
+          1,
+          controller.signal,
+          productType,
+          productCategory,
+        )
         setInventoryCards(data.items)
         setInventoryTotal(data.total)
       } catch (error) {
@@ -245,12 +255,13 @@ function Dashboard({
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [productType, query, reloadInventory])
+  }, [productType, productCategory, query, reloadInventory])
 
-  function selectProductType(nextProductType) {
-    if (productType === nextProductType) return
+  function selectProductType(nextProductType, nextProductCategory = '') {
+    if (productType === nextProductType && productCategory === nextProductCategory) return
     loadMoreController.current?.abort()
     setProductType(nextProductType)
+    setProductCategory(nextProductCategory)
     setInventoryPage(1)
     setInventoryLoading(true)
     setInventoryCards([])
@@ -273,6 +284,7 @@ function Dashboard({
         nextPage,
         controller.signal,
         productType,
+        productCategory,
       )
       setInventoryCards((currentCards) => [...currentCards, ...data.items])
       setInventoryPage(data.page)
@@ -459,11 +471,13 @@ function Dashboard({
           <div className="category-list">
             {categories.map((category, index) => (
               <button
+                aria-pressed={index === 2 ? productCategory === 'commander' : undefined}
                 className={`category-tile category-${index + 1}`}
                 key={category}
                 onClick={() => {
                   if (index === 0) selectProductType('cards')
                   if (index === 1) selectProductType('sealed')
+                  if (index === 2) selectProductType('sealed', 'commander')
                   document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
                 }}
                 type="button"
@@ -480,10 +494,16 @@ function Dashboard({
           <div className="section-heading">
             <div>
               <span className="section-kicker">
-                {productType === 'sealed' ? 'PRODUCTOS SELLADOS' : 'CARTAS EN INVENTARIO'}
+                {productCategory === 'commander'
+                  ? 'DECKS COMMANDER'
+                  : productType === 'sealed'
+                    ? 'PRODUCTOS SELLADOS'
+                    : 'CARTAS EN INVENTARIO'}
               </span>
               <h2>
-                {productType === 'sealed'
+                {productCategory === 'commander'
+                  ? <>Encuentra tu próximo <em>deck Commander</em></>
+                  : productType === 'sealed'
                   ? <>Encuentra tu próximo <em>producto</em></>
                   : <>Encuentra tu próxima <em>carta</em></>}
               </h2>
@@ -514,7 +534,13 @@ function Dashboard({
             <span aria-live="polite" className="result-count">
               {inventoryLoading
                 ? 'Cargando productos...'
-                : `${inventoryTotal} ${productType === 'sealed' ? 'productos' : 'cartas'}`}
+                : `${inventoryTotal} ${
+                  productCategory === 'commander'
+                    ? 'decks Commander'
+                    : productType === 'sealed'
+                      ? 'productos'
+                      : 'cartas'
+                }`}
             </span>
           </div>
           {inventoryLoading ? (
@@ -565,7 +591,9 @@ function Dashboard({
                   onClick={loadMoreCards}
                   type="button"
                 >
-                  {loadingMore ? 'Cargando...' : 'Cargar más cartas'}
+                  {loadingMore
+                    ? 'Cargando...'
+                    : `Cargar más ${productType === 'sealed' ? 'productos' : 'cartas'}`}
                 </button>
               )}
             </>
@@ -575,7 +603,9 @@ function Dashboard({
               <p>
                 {query.trim()
                   ? 'No encontramos productos con esa búsqueda.'
-                  : productType === 'sealed'
+                  : productCategory === 'commander'
+                    ? 'Aún no hay decks Commander disponibles.'
+                    : productType === 'sealed'
                     ? 'Aún no hay productos sellados disponibles.'
                     : 'Aún no hay cartas agregadas al inventario.'}
               </p>

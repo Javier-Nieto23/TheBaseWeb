@@ -430,10 +430,17 @@ app.get('/api/sealed-products', async (request, response) => {
   const page = parsePageParameter(request.query.page, 1, maxPageNumber)
   const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
   const search = request.query.search === undefined ? '' : request.query.search
+  const category = request.query.category === undefined ? '' : request.query.category
 
-  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+  if (
+    page === null
+    || limit === null
+    || typeof search !== 'string'
+    || search.length > 100
+    || (category !== '' && category !== 'commander')
+  ) {
     response.status(400).json({
-      error: 'Use positive page and limit values and a search of at most 100 characters.',
+      error: 'Use positive page and limit values, a search up to 100 characters, and a supported category.',
     })
     return
   }
@@ -450,6 +457,15 @@ app.get('/api/sealed-products', async (request, response) => {
         OR catalog.set_name ILIKE $1
         OR catalog.product_type ILIKE $1
         OR catalog.description ILIKE $1
+      )
+    `
+  }
+  if (category === 'commander') {
+    queryParameters.push('%Commander Deck%')
+    whereClause += `
+      AND (
+        catalog.name ILIKE $${queryParameters.length}
+        OR catalog.description ILIKE $${queryParameters.length}
       )
     `
   }
