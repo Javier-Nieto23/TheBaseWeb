@@ -485,7 +485,7 @@ function Dashboard({
                   </svg>
                 </span>
               </div>
-              <p>Un espacio para quienes viven el juego</p>
+              <p>+2400 coleccionistas encontraron su leyenda</p>
             </div>
           </div>
           <div
@@ -562,8 +562,8 @@ function Dashboard({
                 {activeProductCategory === 'commander'
                   ? <>Encuentra tu próximo <em>deck Commander</em></>
                   : activeProductType === 'sealed'
-                  ? <>Encuentra tu próximo <em>producto</em></>
-                  : <>Encuentra tu próxima <em>carta</em></>}
+                    ? <>Encuentra tu próximo <em>producto</em></>
+                    : <>Encuentra tu próxima <em>carta</em></>}
               </h2>
             </div>
             <a className="text-link" href="#productos">
@@ -592,12 +592,11 @@ function Dashboard({
             <span aria-live="polite" className="result-count">
               {inventoryLoading
                 ? 'Cargando productos...'
-                : `${inventoryTotal} ${
-                  activeProductCategory === 'commander'
-                    ? 'decks Commander'
-                    : activeProductType === 'sealed'
-                      ? 'productos'
-                      : 'cartas'
+                : `${inventoryTotal} ${activeProductCategory === 'commander'
+                  ? 'decks Commander'
+                  : activeProductType === 'sealed'
+                    ? 'productos'
+                    : 'cartas'
                 }`}
             </span>
           </div>
@@ -664,8 +663,8 @@ function Dashboard({
                   : activeProductCategory === 'commander'
                     ? 'Aún no hay decks Commander disponibles.'
                     : activeProductType === 'sealed'
-                    ? 'Aún no hay productos sellados disponibles.'
-                    : 'Aún no hay cartas agregadas al inventario.'}
+                      ? 'Aún no hay productos sellados disponibles.'
+                      : 'Aún no hay cartas agregadas al inventario.'}
               </p>
               {query.trim() && (
                 <button onClick={() => setQuery('')} type="button">

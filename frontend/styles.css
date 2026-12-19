@@ -1786,7 +1786,7 @@ h2 em,
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1120px), (min-width: 1200px) and (max-width: 1400px) {
   .site-header {
     padding: 0 4%;
     gap: 18px;
@@ -2645,7 +2645,7 @@ h2 em,
   color: #fff;
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1500px) {
   .announcement {
     font-size: 12px;
   }
@@ -2764,5 +2764,18 @@ h2 em,
 
   .gallery-card figcaption {
     font-size: 9px;
+  }
+}
+
+@media (min-width: 1200px) {
+  #root {
+    zoom: 1.25;
+  }
+
+  .auth-loading,
+  .login-page,
+  .login-art-panel,
+  .login-form-panel {
+    min-height: 80vh;
   }
 }
