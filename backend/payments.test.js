@@ -10,13 +10,24 @@ function providerResponse(data, status = 200) {
   }
 }
 
-function makePool({ inventoryRows = [], orderRows = [] } = {}) {
+function makePool({
+  inventoryRows = [],
+  sealedInventoryRows = [],
+  orderRows = [],
+  orderItemRows = [],
+} = {}) {
   const statements = []
   const client = {
     async query(sql, values) {
       statements.push({ sql, values })
+      if (sql.includes('FROM public.tcg_sealed_inventory')) {
+        return { rows: sealedInventoryRows, rowCount: sealedInventoryRows.length }
+      }
       if (sql.includes('FROM public.magic_inventory')) {
         return { rows: inventoryRows, rowCount: inventoryRows.length }
+      }
+      if (sql.includes('FROM public.payment_order_items')) {
+        return { rows: orderItemRows, rowCount: orderItemRows.length }
       }
       if (sql.includes('FROM public.payment_orders') && sql.includes('FOR UPDATE')) {
         return { rows: orderRows, rowCount: orderRows.length }
@@ -163,7 +174,7 @@ test('checkout uses the foil price and records the inventory foil flag', async (
   ))
   assert.equal(result.totalUsd, '15.00')
   assert.equal(preference.items[0].unit_price, 300)
-  assert.equal(orderItemInsert.values[6], true)
+  assert.equal(orderItemInsert.values[8], true)
 })
 
 test('checkout charges 10 MXN per unit below 1 USD and converts prices from 1 USD', async () => {
@@ -247,6 +258,75 @@ test('checkout rejects a foil item without a foil price instead of using market 
   )
   assert.ok(pool.statements.some(({ sql }) => sql === 'ROLLBACK'))
   assert.ok(!pool.statements.some(({ sql }) => sql.includes('INSERT INTO public.payment_orders')))
+})
+
+test('checkout prices sealed inventory in its manually configured MXN price and reserves stock', async () => {
+  const pool = makePool({
+    sealedInventoryRows: [{
+      id: '18',
+      name: 'Booster Box',
+      price_mxn: '1250.00',
+      quantity: 4,
+    }],
+  })
+  const providerCalls = []
+  const payments = new Payments({
+    pool,
+    accessToken: 'test-access-token',
+    fetchImplementation: async (url, options) => {
+      providerCalls.push({ url, options })
+      return providerResponse({
+        id: 'preference-sealed',
+        sandbox_init_point: 'https://sandbox.mercadopago.com.mx/checkout/sealed',
+      })
+    },
+  })
+
+  const result = await payments.createCheckout(
+    { id: 7, email: 'player@example.com' },
+    { items: [{ id: '18', type: 'sealed', quantity: 2 }] },
+  )
+
+  const preference = JSON.parse(providerCalls[0].options.body)
+  const orderItemInsert = pool.statements.find(({ sql }) => (
+    sql.includes('INSERT INTO public.payment_order_items')
+  ))
+  assert.equal(result.totalMxn, '2500.00')
+  assert.equal(result.totalUsd, null)
+  assert.equal(result.exchangeRate, null)
+  assert.equal(providerCalls.length, 1)
+  assert.equal(preference.items[0].id, 'sealed-18')
+  assert.equal(preference.items[0].title, 'Booster Box')
+  assert.equal(preference.items[0].unit_price, 1250)
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('UPDATE public.tcg_sealed_inventory')
+    && sql.includes('quantity = quantity - $1')
+  )))
+  assert.equal(orderItemInsert.values[2], 18)
+  assert.equal(orderItemInsert.values[3], 'sealed')
+  assert.equal(orderItemInsert.values[6], null)
+  assert.equal(orderItemInsert.values[7], '1250.00')
+})
+
+test('expired sealed reservations restore stock to the sealed inventory table', async () => {
+  const pool = makePool({
+    orderRows: [{ status: 'pending' }],
+    orderItemRows: [{
+      inventory_type: 'sealed',
+      sealed_inventory_id: '18',
+      quantity: 2,
+    }],
+  })
+  const payments = new Payments({ pool })
+
+  await payments.releaseOrder('order-123', 'expired')
+
+  assert.ok(pool.statements.some(({ sql, values }) => (
+    sql.includes('UPDATE public.tcg_sealed_inventory')
+    && sql.includes('quantity = quantity + $1')
+    && values[0] === 2
+    && values[1] === '18'
+  )))
 })
 
 test('approved Mercado Pago notification marks a valid pending order paid', async () => {

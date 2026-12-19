@@ -1,0 +1,326 @@
+.tcg-admin-page {
+  min-height: 100vh;
+  padding: 38px max(5%, calc((100% - 1180px) / 2)) 80px;
+  color: #f5f5f5;
+  background:
+    radial-gradient(ellipse at 82% 0, rgba(229, 9, 20, .09), transparent 34rem),
+    #121212;
+}
+
+.tcg-admin-header {
+  position: relative;
+  padding: 30px 0 34px;
+  border-bottom: 1px solid rgba(255, 255, 255, .13);
+}
+
+.tcg-admin-back,
+.tcg-edit-button {
+  padding: 0;
+  border: 0;
+  color: #e7c56e;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.tcg-admin-header > p,
+.tcg-admin-panel-heading > p {
+  margin: 0 0 9px;
+  color: #e50914;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .18em;
+}
+
+.tcg-admin-header > p {
+  margin-top: 30px;
+}
+
+.tcg-admin-header h1 {
+  margin: 0;
+  font: 500 clamp(30px, 4vw, 46px) 'Playfair Display', Georgia, serif;
+}
+
+.tcg-admin-header > span,
+.tcg-admin-panel-heading > span {
+  display: block;
+  max-width: 720px;
+  margin-top: 10px;
+  color: #aaa;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.tcg-admin-message {
+  margin-top: 20px;
+  padding: 12px 15px;
+  border: 1px solid rgba(229, 9, 20, .38);
+  color: #eee;
+  background: rgba(229, 9, 20, .09);
+  font-size: 12px;
+}
+
+.tcg-admin-message.is-error {
+  border-color: rgba(242, 125, 125, .45);
+  color: #ffd1d1;
+}
+
+.tcg-admin-panel {
+  margin-top: 28px;
+  padding: 24px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  background: linear-gradient(145deg, #1d1d1d, #171717);
+}
+
+.tcg-admin-panel-heading {
+  margin-bottom: 20px;
+}
+
+.tcg-admin-panel-heading h2 {
+  margin: 0;
+  font: 500 24px 'Playfair Display', Georgia, serif;
+}
+
+.tcg-admin-panel-heading > span {
+  font-size: 11px;
+}
+
+.tcg-catalog-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tcg-catalog-form label,
+.tcg-stock-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #d3d3d3;
+  font-size: 10px;
+}
+
+.tcg-catalog-form input,
+.tcg-catalog-form select,
+.tcg-catalog-form textarea,
+.tcg-stock-form input {
+  width: 100%;
+  min-height: 40px;
+  padding: 10px 11px;
+  border: 1px solid rgba(255, 255, 255, .17);
+  border-radius: 0;
+  color: #f5f5f5;
+  background: #111;
+  font: inherit;
+  font-size: 12px;
+}
+
+.tcg-catalog-form select option {
+  color: #111;
+  background: #fff;
+}
+
+.tcg-catalog-form textarea {
+  resize: vertical;
+}
+
+.tcg-catalog-form input:focus,
+.tcg-catalog-form select:focus,
+.tcg-catalog-form textarea:focus,
+.tcg-stock-form input:focus {
+  outline: 1px solid #e50914;
+  border-color: #e50914;
+}
+
+.tcg-form-wide {
+  grid-column: 1 / -1;
+}
+
+.tcg-form-wide small {
+  color: #858585;
+  font-size: 9px;
+}
+
+.tcg-form-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tcg-form-actions button,
+.tcg-stock-form button {
+  min-height: 40px;
+  padding: 0 15px;
+  border: 1px solid #e50914;
+  color: #fff;
+  background: #e50914;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tcg-form-actions button:disabled,
+.tcg-stock-form button:disabled,
+.tcg-availability-button:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+
+.tcg-form-actions .tcg-button-secondary {
+  border-color: rgba(255, 255, 255, .22);
+  background: transparent;
+}
+
+.tcg-admin-empty {
+  color: #aaa;
+  font-size: 12px;
+}
+
+.tcg-admin-products {
+  display: grid;
+  gap: 13px;
+}
+
+.tcg-admin-product {
+  display: grid;
+  grid-template-columns: 90px minmax(170px, 1fr) minmax(260px, 1.1fr);
+  gap: 18px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(0, 0, 0, .17);
+}
+
+.tcg-admin-product-image {
+  width: 90px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #888;
+  background: #111;
+  font-size: 9px;
+}
+
+.tcg-admin-product-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.tcg-admin-product-details {
+  min-width: 0;
+}
+
+.tcg-admin-product-details p {
+  margin: 0 0 5px;
+  color: #aaa;
+  font-size: 9px;
+}
+
+.tcg-admin-product-details h3 {
+  margin: 0 0 5px;
+  color: #fff;
+  font: 500 16px 'Playfair Display', Georgia, serif;
+}
+
+.tcg-admin-product-details > span {
+  display: block;
+  margin-bottom: 9px;
+  color: #888;
+  font-size: 9px;
+}
+
+.tcg-stock-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.tcg-stock-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 9px;
+}
+
+.tcg-stock-form label {
+  width: 105px;
+}
+
+.tcg-stock-form input {
+  min-height: 36px;
+  padding: 8px;
+}
+
+.tcg-stock-form button {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 9px;
+}
+
+.tcg-availability-button {
+  padding: 0;
+  border: 0;
+  color: #e7c56e;
+  background: transparent;
+  cursor: pointer;
+  font-size: 9px;
+}
+
+@media (max-width: 800px) {
+  .tcg-admin-product {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .tcg-admin-product-image {
+    width: 72px;
+  }
+
+  .tcg-stock-controls {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 540px) {
+  .tcg-admin-page {
+    padding: 22px 5% 56px;
+  }
+
+  .tcg-admin-panel {
+    padding: 16px;
+  }
+
+  .tcg-catalog-form {
+    grid-template-columns: 1fr;
+  }
+
+  .tcg-form-wide,
+  .tcg-form-actions {
+    grid-column: auto;
+  }
+
+  .tcg-admin-product {
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 12px;
+    padding: 11px;
+  }
+
+  .tcg-admin-product-image {
+    width: 60px;
+  }
+
+  .tcg-stock-form {
+    align-items: stretch;
+  }
+
+  .tcg-stock-form label {
+    width: calc(50% - 5px);
+  }
+
+  .tcg-stock-form button {
+    width: 100%;
+  }
+}

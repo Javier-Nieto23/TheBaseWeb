@@ -12,7 +12,15 @@ function getCardName(item) {
   return item.card_name?.trim() || item.name
 }
 
+function getCartItemKey(item) {
+  return `${item.inventory_type || 'card'}:${item.id}`
+}
+
 function getUnitUsdPrice(item) {
+  if (item.inventory_type === 'sealed') {
+    return getUnitMxnPrice(item) === null ? null : 0
+  }
+
   const selectedPriceUsd = item.foil ? item.foil_price : item.market_price
   if (selectedPriceUsd === null || selectedPriceUsd === undefined) {
     return null
@@ -36,7 +44,11 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
   const [checkoutDetails, setCheckoutDetails] = useState(null)
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const itemCount = cartItems.reduce((count, item) => count + item.cartQuantity, 0)
-  const hasUnpricedItems = cartItems.some((item) => getUnitUsdPrice(item) === null)
+  const hasUnpricedItems = cartItems.some((item) => (
+    item.inventory_type === 'sealed'
+      ? getUnitMxnPrice(item) === null
+      : getUnitUsdPrice(item) === null
+  ))
   const hasUnavailableMxnPrices = cartItems.some((item) => getUnitMxnPrice(item) === null)
   const subtotal = cartItems.reduce((sum, item) => {
     const unitPrice = getUnitMxnPrice(item)
@@ -54,6 +66,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
         body: JSON.stringify({
           items: cartItems.map((item) => ({
             id: item.id,
+            type: item.inventory_type || 'card',
             quantity: item.cartQuantity,
           })),
         }),
@@ -130,7 +143,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                   item.cartQuantity < item.quantity
 
                 return (
-                  <article className="cart-item" key={item.id}>
+                  <article className="cart-item" key={getCartItemKey(item)}>
                     <div className="cart-item-image">
                       {image ? (
                         <img src={image} alt={name} loading="lazy" decoding="async" />
@@ -140,11 +153,11 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                     </div>
                     <div className="cart-item-details">
                       <div className="cart-item-copy">
-                        <p>{setName || 'Magic: The Gathering'}</p>
+                        <p>{setName || item.tcg_name || 'Magic: The Gathering'}</p>
                         <h2>{name}</h2>
                         <span>
                           {item.foil ? 'Foil · ' : ''}
-                          {item.rarity || item.type_line || 'Carta individual'}
+                          {item.product_type || item.rarity || item.type_line || 'Carta individual'}
                         </span>
                       </div>
                       <div className="cart-item-controls">
@@ -152,7 +165,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                           <button
                             aria-label={`Quitar una unidad de ${name}`}
                             disabled={Boolean(checkoutDetails) || item.cartQuantity <= 1}
-                            onClick={() => onChangeQuantity(item.id, item.cartQuantity - 1)}
+                            onClick={() => onChangeQuantity(getCartItemKey(item), item.cartQuantity - 1)}
                             type="button"
                           >
                             −
@@ -161,7 +174,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                           <button
                             aria-label={`Agregar una unidad de ${name}`}
                             disabled={Boolean(checkoutDetails) || !canIncrease}
-                            onClick={() => onChangeQuantity(item.id, item.cartQuantity + 1)}
+                            onClick={() => onChangeQuantity(getCartItemKey(item), item.cartQuantity + 1)}
                             type="button"
                           >
                             +
@@ -170,7 +183,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                         <button
                           className="cart-remove"
                           disabled={Boolean(checkoutDetails)}
-                          onClick={() => onRemoveItem(item.id)}
+                          onClick={() => onRemoveItem(getCartItemKey(item))}
                           type="button"
                         >
                           Eliminar
@@ -216,10 +229,14 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               )}
               {checkoutDetails ? (
                 <div className="cart-checkout-details">
-                  <p>
-                    Tipo de cambio Banxico ({checkoutDetails.exchangeRateDate}):{' '}
-                    <strong>1 USD = {Number(checkoutDetails.exchangeRate).toFixed(4)} MXN</strong>
-                  </p>
+                  {checkoutDetails.exchangeRate ? (
+                    <p>
+                      Tipo de cambio Banxico ({checkoutDetails.exchangeRateDate}):{' '}
+                      <strong>1 USD = {Number(checkoutDetails.exchangeRate).toFixed(4)} MXN</strong>
+                    </p>
+                  ) : (
+                    <p>Precio de los productos sellados establecido en MXN por The Base.</p>
+                  )}
                   <p className="cart-checkout-converted">
                     Total a pagar <strong>{new Intl.NumberFormat('es-MX', {
                       style: 'currency',
@@ -250,7 +267,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               )}
               {paymentNotice && <p className="cart-payment-notice" role="status">{paymentNotice}</p>}
               <p className="cart-summary-note">
-                Precios mostrados en MXN. Las cartas menores a $1 USD se cobran a $10 MXN por unidad; las demás se convierten con el tipo de cambio de Banxico.
+                Los precios de cartas se convierten a MXN con la regla de tienda y Banxico. Los productos sellados usan el precio MXN capturado por The Base.
               </p>
             </aside>
           </div>

@@ -152,6 +152,10 @@ export class Payments {
   }
 
   async reserveOrder(user, cartItems, exchangeRate) {
+    if (cartItems.some((item) => (item.type || 'card') === 'card') && !exchangeRate) {
+      throw new PaymentError(503, 'El tipo de cambio no está disponible para cartas.')
+    }
+
     const orderId = randomUUID()
     const expiresAt = new Date(this.now().getTime() + reservationDurationMs)
     const client = await this.pool.connect()
@@ -159,57 +163,89 @@ export class Payments {
 
     try {
       await client.query('BEGIN')
-      const ids = cartItems.map((item) => item.id)
-      const inventory = await client.query(
-        `
-          SELECT
-            id,
-            name,
-            card_name,
-            market_price::text AS market_price,
-            foil_price::text AS foil_price,
-            foil,
-            quantity
-          FROM public.magic_inventory
-          WHERE id = ANY($1::bigint[])
-          ORDER BY id
-          FOR UPDATE
-        `,
-        [ids],
-      )
-      const inventoryById = new Map(inventory.rows.map((item) => [Number(item.id), item]))
+      const cardIds = cartItems
+        .filter((item) => (item.type || 'card') === 'card')
+        .map((item) => item.id)
+      const sealedIds = cartItems.filter((item) => item.type === 'sealed').map((item) => item.id)
+      const cardInventory = cardIds.length > 0
+        ? await client.query(
+          `
+            SELECT
+              id,
+              name,
+              card_name,
+              market_price::text AS market_price,
+              foil_price::text AS foil_price,
+              foil,
+              quantity
+            FROM public.magic_inventory
+            WHERE id = ANY($1::bigint[])
+            ORDER BY id
+            FOR UPDATE
+          `,
+          [cardIds],
+        )
+        : { rows: [] }
+      const sealedInventory = sealedIds.length > 0
+        ? await client.query(
+          `
+            SELECT inventory.id, catalog.name, inventory.price_mxn::text AS price_mxn,
+              inventory.quantity
+            FROM public.tcg_sealed_inventory AS inventory
+            JOIN public.tcg_sealed_catalog AS catalog
+              ON catalog.id = inventory.catalog_id
+            WHERE inventory.id = ANY($1::bigint[]) AND inventory.active = TRUE
+            ORDER BY inventory.id
+            FOR UPDATE OF inventory
+          `,
+          [sealedIds],
+        )
+        : { rows: [] }
+      const inventoryByKey = new Map([
+        ...cardInventory.rows.map((item) => [`card:${Number(item.id)}`, item]),
+        ...sealedInventory.rows.map((item) => [`sealed:${Number(item.id)}`, item]),
+      ])
 
-      if (inventoryById.size !== ids.length) {
+      if (inventoryByKey.size !== cartItems.length) {
         throw new PaymentError(409, 'Uno o más artículos ya no están disponibles.')
       }
 
       const orderItems = []
-      let totalUsdCents = 0
+      let totalUsdCents = exchangeRate ? 0 : null
       let totalMxnCents = 0
 
       for (const requestedItem of cartItems) {
-        const item = inventoryById.get(requestedItem.id)
+        const type = requestedItem.type || 'card'
+        const item = inventoryByKey.get(`${type}:${requestedItem.id}`)
         const quantity = requestedItem.quantity
-        const unitUsdCents = toCents(item.foil ? item.foil_price : item.market_price)
-        const unitMxnCents = convertUsdPriceToMxnCents(
-          item.foil ? item.foil_price : item.market_price,
-          exchangeRate.rate,
-        )
+        const unitUsdCents = type === 'sealed'
+          ? exchangeRate
+            ? Math.round(toCents(item.price_mxn) / exchangeRate.rate)
+            : null
+          : toCents(item.foil ? item.foil_price : item.market_price)
+        const unitMxnCents = type === 'sealed'
+          ? toCents(item.price_mxn)
+          : convertUsdPriceToMxnCents(
+            item.foil ? item.foil_price : item.market_price,
+            exchangeRate.rate,
+          )
         if (
           !Number.isSafeInteger(item.quantity) ||
           item.quantity < quantity ||
-          unitUsdCents === null ||
-          unitMxnCents === null
+          (type === 'card' && unitUsdCents === null) ||
+          (unitUsdCents !== null && unitUsdCents < 0) ||
+          unitMxnCents === null ||
+          unitMxnCents < 1
         ) {
           throw new PaymentError(409, 'El precio o las existencias de un artículo cambiaron. Actualiza el carrito.')
         }
 
-        const lineUsdCents = unitUsdCents * quantity
+        const lineUsdCents = unitUsdCents === null ? null : unitUsdCents * quantity
         const lineMxnCents = unitMxnCents * quantity
         if (
-          !Number.isSafeInteger(lineUsdCents) ||
+          (lineUsdCents !== null && !Number.isSafeInteger(lineUsdCents)) ||
           !Number.isSafeInteger(lineMxnCents) ||
-          !Number.isSafeInteger(totalUsdCents + lineUsdCents) ||
+          (lineUsdCents !== null && !Number.isSafeInteger(totalUsdCents + lineUsdCents)) ||
           !Number.isSafeInteger(totalMxnCents + lineMxnCents)
         ) {
           throw new PaymentError(400, 'El total del pedido excede el límite permitido.')
@@ -217,14 +253,15 @@ export class Payments {
 
         const title = (item.card_name?.trim() || item.name).slice(0, 255)
         orderItems.push({
+          type,
           id: requestedItem.id,
           title,
           quantity,
-          foil: item.foil === true,
+          foil: type === 'card' && item.foil === true,
           unitUsdCents,
           unitMxnCents,
         })
-        totalUsdCents += lineUsdCents
+        if (lineUsdCents !== null) totalUsdCents += lineUsdCents
         totalMxnCents += lineMxnCents
       }
 
@@ -239,36 +276,50 @@ export class Payments {
         [
           orderId,
           user.id,
-          exchangeRate.rate.toFixed(6),
-          exchangeRate.date,
-          fromCents(totalUsdCents),
+          exchangeRate?.rate.toFixed(6) || null,
+          exchangeRate?.date || null,
+          totalUsdCents === null ? null : fromCents(totalUsdCents),
           fromCents(totalMxnCents),
           expiresAt,
         ],
       )
 
       for (const item of orderItems) {
-        await client.query(
-          `
-            UPDATE public.magic_inventory
-            SET quantity = quantity - $1, updated_at = CURRENT_TIMESTAMP
-            WHERE id = $2
-          `,
-          [item.quantity, item.id],
-        )
+        if (item.type === 'sealed') {
+          await client.query(
+            `
+              UPDATE public.tcg_sealed_inventory
+              SET quantity = quantity - $1, updated_at = CURRENT_TIMESTAMP
+              WHERE id = $2
+            `,
+            [item.quantity, item.id],
+          )
+        } else {
+          await client.query(
+            `
+              UPDATE public.magic_inventory
+              SET quantity = quantity - $1, updated_at = CURRENT_TIMESTAMP
+              WHERE id = $2
+            `,
+            [item.quantity, item.id],
+          )
+        }
         await client.query(
           `
             INSERT INTO public.payment_order_items (
-              order_id, inventory_id, title, quantity, unit_price_usd, unit_price_mxn, foil
+              order_id, inventory_id, sealed_inventory_id, inventory_type,
+              title, quantity, unit_price_usd, unit_price_mxn, foil
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
           `,
           [
             orderId,
-            item.id,
+            item.type === 'card' ? item.id : null,
+            item.type === 'sealed' ? item.id : null,
+            item.type,
             item.title,
             item.quantity,
-            fromCents(item.unitUsdCents),
+            item.unitUsdCents === null ? null : fromCents(item.unitUsdCents),
             fromCents(item.unitMxnCents),
             item.foil,
           ],
@@ -281,6 +332,7 @@ export class Payments {
         items: orderItems,
         totalUsdCents,
         totalMxnCents,
+        exchangeRate,
         expiresAt,
       }
     } catch (error) {
@@ -316,28 +368,32 @@ export class Payments {
         : typeof item?.id === 'string' && /^\d+$/.test(item.id)
           ? Number(item.id)
           : NaN
+      const type = item?.type === undefined ? 'card' : item.type
       if (
         !Number.isSafeInteger(id) ||
         id < 1 ||
+        (type !== 'card' && type !== 'sealed') ||
         !Number.isSafeInteger(item?.quantity) ||
         item.quantity < 1
       ) {
         throw new PaymentError(400, 'El carrito contiene artículos o cantidades inválidas.')
       }
-      const quantity = (itemsById.get(id) || 0) + item.quantity
+      const key = `${type}:${id}`
+      const quantity = (itemsById.get(key)?.quantity || 0) + item.quantity
       if (!Number.isSafeInteger(quantity)) {
         throw new PaymentError(400, 'La cantidad de un artículo excede el límite permitido.')
       }
-      itemsById.set(id, quantity)
+      itemsById.set(key, { id, type, quantity })
     }
 
-    const cartItems = [...itemsById].map(([id, quantity]) => ({ id, quantity }))
-    const exchangeRate = await this.getExchangeRate()
+    const cartItems = [...itemsById.values()]
+    const hasCardItems = cartItems.some((item) => item.type === 'card')
+    const exchangeRate = hasCardItems ? await this.getExchangeRate() : null
     const order = await this.reserveOrder(user, cartItems, exchangeRate)
     const now = this.now()
     const preference = {
       items: order.items.map((item) => ({
-        id: String(item.id),
+        id: `${item.type}-${item.id}`,
         title: item.title,
         quantity: item.quantity,
         unit_price: Number(fromCents(item.unitMxnCents)),
@@ -349,9 +405,11 @@ export class Payments {
       expiration_date_to: order.expiresAt.toISOString(),
       metadata: {
         order_id: order.id,
-        exchange_rate: exchangeRate.rate,
-        exchange_rate_date: exchangeRate.date,
       },
+    }
+    if (exchangeRate) {
+      preference.metadata.exchange_rate = exchangeRate.rate
+      preference.metadata.exchange_rate_date = exchangeRate.date
     }
 
     if (user.email) {
@@ -406,10 +464,10 @@ export class Payments {
       return {
         orderId: order.id,
         checkoutUrl,
-        totalUsd: fromCents(order.totalUsdCents),
+        totalUsd: order.totalUsdCents === null ? null : fromCents(order.totalUsdCents),
         totalMxn: fromCents(order.totalMxnCents),
-        exchangeRate: exchangeRate.rate,
-        exchangeRateDate: exchangeRate.date,
+        exchangeRate: exchangeRate?.rate || null,
+        exchangeRateDate: exchangeRate?.date || null,
         expiresAt: order.expiresAt,
       }
     } catch (error) {
@@ -428,7 +486,7 @@ export class Payments {
   async restoreOrderItems(client, orderId) {
     const result = await client.query(
       `
-        SELECT inventory_id, quantity
+        SELECT inventory_id, sealed_inventory_id, inventory_type, quantity
         FROM public.payment_order_items
         WHERE order_id = $1
       `,
@@ -436,14 +494,25 @@ export class Payments {
     )
 
     for (const item of result.rows) {
-      await client.query(
-        `
-          UPDATE public.magic_inventory
-          SET quantity = quantity + $1, updated_at = CURRENT_TIMESTAMP
-          WHERE id = $2
-        `,
-        [item.quantity, item.inventory_id],
-      )
+      if (item.inventory_type === 'sealed') {
+        await client.query(
+          `
+            UPDATE public.tcg_sealed_inventory
+            SET quantity = quantity + $1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2
+          `,
+          [item.quantity, item.sealed_inventory_id],
+        )
+      } else {
+        await client.query(
+          `
+            UPDATE public.magic_inventory
+            SET quantity = quantity + $1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2
+          `,
+          [item.quantity, item.inventory_id],
+        )
+      }
     }
   }
 

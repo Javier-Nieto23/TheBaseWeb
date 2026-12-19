@@ -31,7 +31,7 @@ const heroCards = [
   { id: 'pikachu', name: 'Pikachu', image: pikachuCard },
 ]
 
-async function fetchInventoryPage(search, page, signal) {
+async function fetchInventoryPage(search, page, signal, productType) {
   const parameters = new URLSearchParams({
     page: String(page),
     limit: String(inventoryPageSize),
@@ -41,9 +41,10 @@ async function fetchInventoryPage(search, page, signal) {
     parameters.set('search', search)
   }
 
-  const response = await apiFetch(`/api/cards?${parameters}`, { signal })
+  const endpoint = productType === 'sealed' ? '/api/sealed-products' : '/api/cards'
+  const response = await apiFetch(`${endpoint}?${parameters}`, { signal })
   if (!response.ok) {
-    throw new Error(`Inventory request failed with status ${response.status}.`)
+    throw new Error(`Product inventory request failed with status ${response.status}.`)
   }
 
   const data = await response.json()
@@ -130,7 +131,11 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
       <div className="product-image-wrap">
         <InventoryCardImage card={card} name={name} />
         <span className="product-badge">
-          {isOutOfStock ? 'AGOTADA' : card.foil ? 'FOIL' : card.rarity || card.tcg || 'CARTA'}
+          {isOutOfStock
+            ? 'AGOTADA'
+            : card.foil
+              ? 'FOIL'
+              : card.product_type || card.rarity || card.tcg_name || card.tcg || 'CARTA'}
         </span>
         <button
           aria-label={
@@ -149,10 +154,12 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
         </button>
       </div>
       <div className="product-info">
-        <p className="product-set">{setDetails || card.series || 'Magic: The Gathering'}</p>
+        <p className="product-set">
+          {setDetails || card.series || card.tcg_name || 'Magic: The Gathering'}
+        </p>
         <h3 title={name}>{name}</h3>
         <div className="product-meta">
-          <span>{card.type_line || card.rarity || card.tcg}</span>
+          <span>{card.product_type || card.type_line || card.rarity || card.tcg_name || card.tcg}</span>
           {price !== null && Number.isFinite(price)
             ? <strong>{currencyFormatter.format(price)}</strong>
             : <span className="price-unavailable">Precio MXN no disponible</span>}
@@ -180,8 +187,10 @@ function Dashboard({
   onSignOut,
   signedIn,
   signedInUser,
+  onOpenAdmin,
 }) {
   const [query, setQuery] = useState('')
+  const [productType, setProductType] = useState('cards')
   const [frontCardIndex, setFrontCardIndex] = useState(1)
   const [notice, setNotice] = useState('')
   const [inventoryCards, setInventoryCards] = useState([])
@@ -194,7 +203,10 @@ function Dashboard({
   const loadMoreController = useRef(null)
   const cartCount = cartItems.reduce((count, item) => count + item.cartQuantity, 0)
   const cartQuantityById = new Map(
-    cartItems.map((item) => [item.id, item.cartQuantity]),
+    cartItems.map((item) => [
+      `${item.inventory_type || 'card'}:${item.id}`,
+      item.cartQuantity,
+    ]),
   )
 
   useEffect(() => {
@@ -212,7 +224,7 @@ function Dashboard({
     const controller = new AbortController()
     const timeout = window.setTimeout(async () => {
       try {
-        const data = await fetchInventoryPage(query.trim(), 1, controller.signal)
+        const data = await fetchInventoryPage(query.trim(), 1, controller.signal, productType)
         setInventoryCards(data.items)
         setInventoryTotal(data.total)
       } catch (error) {
@@ -220,7 +232,7 @@ function Dashboard({
           return
         }
 
-        console.error('Failed to load card inventory:', error)
+        console.error('Failed to load product inventory:', error)
         setInventoryError('No se pudo cargar el inventario. Verifica que el backend esté activo.')
       } finally {
         if (!controller.signal.aborted) {
@@ -233,7 +245,19 @@ function Dashboard({
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [query, reloadInventory])
+  }, [productType, query, reloadInventory])
+
+  function selectProductType(nextProductType) {
+    if (productType === nextProductType) return
+    loadMoreController.current?.abort()
+    setProductType(nextProductType)
+    setInventoryPage(1)
+    setInventoryLoading(true)
+    setInventoryCards([])
+    setInventoryTotal(0)
+    setLoadingMore(false)
+    setInventoryError('')
+  }
 
   async function loadMoreCards() {
     const controller = new AbortController()
@@ -244,7 +268,12 @@ function Dashboard({
     setInventoryError('')
 
     try {
-      const data = await fetchInventoryPage(query.trim(), nextPage, controller.signal)
+      const data = await fetchInventoryPage(
+        query.trim(),
+        nextPage,
+        controller.signal,
+        productType,
+      )
       setInventoryCards((currentCards) => [...currentCards, ...data.items])
       setInventoryPage(data.page)
       setInventoryTotal(data.total)
@@ -253,8 +282,8 @@ function Dashboard({
         return
       }
 
-      console.error('Failed to load more inventory cards:', error)
-      setInventoryError('No se pudieron cargar más cartas. Inténtalo de nuevo.')
+      console.error('Failed to load more inventory products:', error)
+      setInventoryError('No se pudieron cargar más productos. Inténtalo de nuevo.')
     } finally {
       if (loadMoreController.current === controller) {
         loadMoreController.current = null
@@ -291,8 +320,8 @@ function Dashboard({
         </a>
         <nav className="main-nav" aria-label="Navegación principal">
           <a className="nav-active" href="#inicio">Inicio</a>
-          <a href="#productos">Singles</a>
-          <a href="#productos">Producto sellado</a>
+          <a href="#productos" onClick={() => selectProductType('cards')}>Singles</a>
+          <a href="#productos" onClick={() => selectProductType('sealed')}>Producto sellado</a>
           <a href="#colecciones">Colecciones</a>
           <a href="#comunidad">Comunidad</a>
         </nav>
@@ -335,6 +364,15 @@ function Dashboard({
             <Icon name="user" />
             <span>{signedIn ? 'Cerrar sesión' : 'Ingresar'}</span>
           </button>
+          {signedInUser?.role === 'admin' && (
+            <button
+              className="icon-button"
+              onClick={onOpenAdmin}
+              type="button"
+            >
+              Administrar TCG
+            </button>
+          )}
           <button
             aria-label={`Carrito, ${cartCount} productos`}
             className="icon-button cart-button"
@@ -400,7 +438,7 @@ function Dashboard({
                 <div
                   aria-hidden="true"
                   className={`floating-card hero-card-slot hero-card-slot-${position} card-${card.id}`}
-                  key={card.id}
+                  key={`${card.inventory_type || 'card'}:${card.id}`}
                 >
                   <div className="hero-card-motion">
                     <img alt="" className="hero-card-image" src={card.image} />
@@ -423,7 +461,11 @@ function Dashboard({
               <button
                 className={`category-tile category-${index + 1}`}
                 key={category}
-                onClick={() => document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })}
+                onClick={() => {
+                  if (index === 0) selectProductType('cards')
+                  if (index === 1) selectProductType('sealed')
+                  document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+                }}
                 type="button"
               >
                 <span className="category-symbol">{['✧', '▧', '♜', '◈'][index]}</span>
@@ -437,16 +479,42 @@ function Dashboard({
         <section className="products-section" id="productos">
           <div className="section-heading">
             <div>
-              <span className="section-kicker">CARTAS EN INVENTARIO</span>
-              <h2>Encuentra tu próxima <em>carta</em></h2>
+              <span className="section-kicker">
+                {productType === 'sealed' ? 'PRODUCTOS SELLADOS' : 'CARTAS EN INVENTARIO'}
+              </span>
+              <h2>
+                {productType === 'sealed'
+                  ? <>Encuentra tu próximo <em>producto</em></>
+                  : <>Encuentra tu próxima <em>carta</em></>}
+              </h2>
             </div>
             <a className="text-link" href="#productos">
               Ver toda la colección <Icon name="arrow" size={16} />
             </a>
           </div>
           <div className="filter-row">
+            <div aria-label="Tipo de producto" className="filter-tabs" role="group">
+              <button
+                aria-pressed={productType === 'cards'}
+                className={productType === 'cards' ? 'filter-active' : ''}
+                onClick={() => selectProductType('cards')}
+                type="button"
+              >
+                Singles
+              </button>
+              <button
+                aria-pressed={productType === 'sealed'}
+                className={productType === 'sealed' ? 'filter-active' : ''}
+                onClick={() => selectProductType('sealed')}
+                type="button"
+              >
+                Sellado
+              </button>
+            </div>
             <span aria-live="polite" className="result-count">
-              {inventoryLoading ? 'Cargando cartas...' : `${inventoryTotal} cartas`}
+              {inventoryLoading
+                ? 'Cargando productos...'
+                : `${inventoryTotal} ${productType === 'sealed' ? 'productos' : 'cartas'}`}
             </span>
           </div>
           {inventoryLoading ? (
@@ -473,7 +541,9 @@ function Dashboard({
               <div className="product-grid">
                 {inventoryCards.map((card) => (
                   <InventoryCard
-                    cartQuantity={cartQuantityById.get(card.id) || 0}
+                    cartQuantity={cartQuantityById.get(
+                      `${card.inventory_type || 'card'}:${card.id}`,
+                    ) || 0}
                     key={card.id}
                     card={card}
                     onAdd={addToCart}
@@ -504,8 +574,10 @@ function Dashboard({
               <Icon name="search" size={24} />
               <p>
                 {query.trim()
-                  ? 'No encontramos cartas con esa búsqueda.'
-                  : 'Aún no hay cartas agregadas al inventario.'}
+                  ? 'No encontramos productos con esa búsqueda.'
+                  : productType === 'sealed'
+                    ? 'Aún no hay productos sellados disponibles.'
+                    : 'Aún no hay cartas agregadas al inventario.'}
               </p>
               {query.trim() && (
                 <button onClick={() => setQuery('')} type="button">

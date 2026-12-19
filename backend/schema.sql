@@ -79,6 +79,42 @@ CREATE TABLE IF NOT EXISTS public.magic_catalog_sync (
   last_synced_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.tcg_sealed_catalog (
+  id BIGSERIAL PRIMARY KEY,
+  tcg VARCHAR(120) NOT NULL,
+  tcg_name VARCHAR(150) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  set_name VARCHAR(255),
+  product_type VARCHAR(80) NOT NULL,
+  description TEXT,
+  image_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (id, tcg)
+);
+
+CREATE INDEX IF NOT EXISTS tcg_sealed_catalog_search_idx
+  ON public.tcg_sealed_catalog (name);
+
+CREATE TABLE IF NOT EXISTS public.tcg_sealed_inventory (
+  id BIGSERIAL PRIMARY KEY,
+  catalog_id BIGINT NOT NULL,
+  tcg VARCHAR(120) NOT NULL,
+  price_mxn NUMERIC(12, 2) NOT NULL CHECK (price_mxn > 0),
+  quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (catalog_id),
+  FOREIGN KEY (catalog_id, tcg)
+    REFERENCES public.tcg_sealed_catalog (id, tcg)
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS tcg_sealed_inventory_available_idx
+  ON public.tcg_sealed_inventory (active, id);
+
 CREATE TABLE IF NOT EXISTS public.users (
   id SERIAL PRIMARY KEY,
   username VARCHAR(100) NOT NULL UNIQUE,
@@ -126,9 +162,9 @@ CREATE TABLE IF NOT EXISTS public.payment_orders (
     CHECK (status IN ('pending', 'paid', 'expired', 'preference_failed', 'refund_required', 'refunded')),
   release_stock_after_refund BOOLEAN NOT NULL DEFAULT FALSE,
   currency VARCHAR(3) NOT NULL DEFAULT 'MXN',
-  usd_mxn_rate NUMERIC(18, 6) NOT NULL,
-  exchange_rate_date VARCHAR(20) NOT NULL,
-  total_usd NUMERIC(12, 2) NOT NULL,
+  usd_mxn_rate NUMERIC(18, 6),
+  exchange_rate_date VARCHAR(20),
+  total_usd NUMERIC(12, 2),
   total_mxn NUMERIC(12, 2) NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   paid_at TIMESTAMPTZ,
@@ -137,7 +173,10 @@ CREATE TABLE IF NOT EXISTS public.payment_orders (
 );
 
 ALTER TABLE public.payment_orders
-  ADD COLUMN IF NOT EXISTS release_stock_after_refund BOOLEAN NOT NULL DEFAULT FALSE;
+  ADD COLUMN IF NOT EXISTS release_stock_after_refund BOOLEAN NOT NULL DEFAULT FALSE,
+  ALTER COLUMN usd_mxn_rate DROP NOT NULL,
+  ALTER COLUMN exchange_rate_date DROP NOT NULL,
+  ALTER COLUMN total_usd DROP NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_preference_id_unique_idx
   ON public.payment_orders (preference_id)
@@ -154,16 +193,54 @@ CREATE INDEX IF NOT EXISTS payment_orders_expiration_idx
 CREATE TABLE IF NOT EXISTS public.payment_order_items (
   id BIGSERIAL PRIMARY KEY,
   order_id UUID NOT NULL REFERENCES public.payment_orders(id) ON DELETE CASCADE,
-  inventory_id BIGINT NOT NULL REFERENCES public.magic_inventory(id) ON DELETE RESTRICT,
+  inventory_id BIGINT REFERENCES public.magic_inventory(id) ON DELETE RESTRICT,
+  sealed_inventory_id BIGINT REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
+  inventory_type VARCHAR(16) NOT NULL DEFAULT 'card'
+    CHECK (inventory_type IN ('card', 'sealed')),
   title VARCHAR(255) NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
-  unit_price_usd NUMERIC(12, 2) NOT NULL,
+  unit_price_usd NUMERIC(12, 2),
   unit_price_mxn NUMERIC(12, 2) NOT NULL,
-  foil BOOLEAN NOT NULL DEFAULT FALSE
+  foil BOOLEAN NOT NULL DEFAULT FALSE,
+  CONSTRAINT payment_order_items_inventory_check CHECK (
+    (inventory_type = 'card' AND inventory_id IS NOT NULL AND sealed_inventory_id IS NULL)
+    OR
+    (inventory_type = 'sealed' AND inventory_id IS NULL AND sealed_inventory_id IS NOT NULL)
+  )
 );
+
+ALTER TABLE public.payment_order_items
+  ALTER COLUMN inventory_id DROP NOT NULL,
+  ALTER COLUMN unit_price_usd DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS sealed_inventory_id BIGINT
+    REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS inventory_type VARCHAR(16) NOT NULL DEFAULT 'card'
+    CHECK (inventory_type IN ('card', 'sealed'));
 
 ALTER TABLE public.payment_order_items
   ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'payment_order_items_inventory_check'
+      AND conrelid = 'public.payment_order_items'::regclass
+  ) THEN
+    ALTER TABLE public.payment_order_items
+      ADD CONSTRAINT payment_order_items_inventory_check CHECK (
+        (inventory_type = 'card' AND inventory_id IS NOT NULL AND sealed_inventory_id IS NULL)
+        OR
+        (inventory_type = 'sealed' AND inventory_id IS NULL AND sealed_inventory_id IS NOT NULL)
+      );
+  END IF;
+END
+$$;
+
 CREATE INDEX IF NOT EXISTS payment_order_items_order_idx
   ON public.payment_order_items (order_id);
+
+CREATE INDEX IF NOT EXISTS payment_order_items_sealed_inventory_idx
+  ON public.payment_order_items (sealed_inventory_id)
+  WHERE sealed_inventory_id IS NOT NULL;

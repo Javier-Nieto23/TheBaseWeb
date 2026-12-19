@@ -3,6 +3,11 @@ import { apiFetch } from './api.js'
 import Dashboard from './Pages/Dashboard.jsx'
 import Cart from './Pages/Cart.jsx'
 import Login from './Pages/Login.jsx'
+import TcgAdmin from './Pages/TcgAdmin.jsx'
+
+function getCartItemKey(item) {
+  return `${item.inventory_type || 'card'}:${item.id}`
+}
 
 function App() {
   const [page, setPage] = useState('dashboard')
@@ -101,7 +106,8 @@ function App() {
   function addToCart(product) {
     const stock = product.quantity
     const currentItems = cartItemsRef.current
-    const existingItem = currentItems.find((item) => item.id === product.id)
+    const productKey = getCartItemKey(product)
+    const existingItem = currentItems.find((item) => getCartItemKey(item) === productKey)
 
     if (
       !Number.isSafeInteger(stock) ||
@@ -113,7 +119,7 @@ function App() {
 
     const nextItems = existingItem
       ? currentItems.map((item) => (
-        item.id === product.id
+        getCartItemKey(item) === productKey
           ? { ...item, cartQuantity: item.cartQuantity + 1 }
           : item
       ))
@@ -123,21 +129,21 @@ function App() {
     return true
   }
 
-  function changeCartQuantity(productId, quantity) {
+  function changeCartQuantity(productKey, quantity) {
     const currentItems = cartItemsRef.current
-    const item = currentItems.find((cartItem) => cartItem.id === productId)
+    const item = currentItems.find((cartItem) => getCartItemKey(cartItem) === productKey)
     if (!item) return
 
     const nextQuantity = Math.max(1, Math.min(item.quantity, quantity))
     updateCartItems(currentItems.map((cartItem) => (
-      cartItem.id === productId
+      getCartItemKey(cartItem) === productKey
         ? { ...cartItem, cartQuantity: nextQuantity }
         : cartItem
     )))
   }
 
-  function removeFromCart(productId) {
-    updateCartItems(cartItemsRef.current.filter((item) => item.id !== productId))
+  function removeFromCart(productKey) {
+    updateCartItems(cartItemsRef.current.filter((item) => getCartItemKey(item) !== productKey))
   }
 
   function clearCart() {
@@ -176,6 +182,7 @@ function App() {
       setSignedIn(false)
       setSignedInUser(null)
       setAuthError('')
+      setPage('dashboard')
     } catch (error) {
       console.error('Sign-out failed:', error.message)
       setAuthError('No se pudo cerrar la sesión. Inténtalo de nuevo.')
@@ -212,6 +219,10 @@ function App() {
     )
   }
 
+  if (page === 'tcg-admin' && signedInUser?.role === 'admin') {
+    return <TcgAdmin onBack={() => setPage('dashboard')} />
+  }
+
   return (
     <Dashboard
       cartItems={cartItems}
@@ -224,6 +235,7 @@ function App() {
       onSignIn={() => setPage('login')}
       signedInUser={signedInUser}
       signedIn={signedIn}
+      onOpenAdmin={() => setPage('tcg-admin')}
     />
   )
 }

@@ -5,7 +5,6 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import { promisify } from 'node:util'
-import { pool } from './database.js'
 
 const scrypt = promisify(scryptCallback)
 const sessionCookieName = 'thebase_session'
@@ -157,7 +156,7 @@ export class AuthError extends Error {
 }
 
 export class Auth {
-  constructor({ pool: databasePool = pool, googleAuthClient, googleClientId }) {
+  constructor({ pool: databasePool, googleAuthClient, googleClientId }) {
     this.pool = databasePool
     this.googleAuthClient = googleAuthClient
     this.googleClientId = googleClientId
@@ -231,6 +230,27 @@ export class Auth {
         const user = await this.getSessionUser(request, response)
         if (!user) {
           response.status(401).json({ error: 'Inicia sesión para continuar.' })
+          return
+        }
+
+        request.authUser = user
+        next()
+      } catch (error) {
+        next(error)
+      }
+    }
+  }
+
+  requireAdmin() {
+    return async (request, response, next) => {
+      try {
+        const user = await this.getSessionUser(request, response)
+        if (!user) {
+          response.status(401).json({ error: 'Inicia sesión para continuar.' })
+          return
+        }
+        if (user.role !== 'admin') {
+          response.status(403).json({ error: 'No tienes permisos para administrar el catálogo.' })
           return
         }
 

@@ -9,6 +9,8 @@ const sourceUrl = localEnv.DATABASE_URL
 const targetUrl = process.env.RAILWAY_DATABASE_URL?.trim()
 const tables = [
   { name: 'magic_inventory', key: 'id', sequence: true },
+  { name: 'tcg_sealed_catalog', key: 'id', sequence: true, optional: true },
+  { name: 'tcg_sealed_inventory', key: 'id', sequence: true, optional: true },
   { name: 'users', key: 'id', sequence: true },
   { name: 'payment_orders', key: 'id', sequence: false },
   { name: 'payment_order_items', key: 'id', sequence: true },
@@ -24,7 +26,7 @@ function quoteIdentifier(identifier) {
   return `"${identifier.replaceAll('"', '""')}"`
 }
 
-async function getColumns(pool, tableName) {
+async function getColumns(pool, tableName, optional = false) {
   const result = await pool.query(
     `
       SELECT column_name, is_nullable, column_default, is_identity, is_generated
@@ -36,14 +38,19 @@ async function getColumns(pool, tableName) {
   )
 
   if (result.rows.length === 0) {
+    if (optional) return null
     throw new Error(`Required table public.${tableName} does not exist.`)
   }
 
   return result.rows
 }
 
-async function migrateTable(sourcePool, targetClient, { name, key }) {
-  const sourceColumnInfo = await getColumns(sourcePool, name)
+async function migrateTable(sourcePool, targetClient, { name, key, optional = false }) {
+  const sourceColumnInfo = await getColumns(sourcePool, name, optional)
+  if (!sourceColumnInfo) {
+    console.log(`Skipped public.${name}; it does not exist in the local source.`)
+    return 0
+  }
   const targetColumnInfo = await getColumns(targetClient, name)
   const sourceColumns = sourceColumnInfo.map((column) => column.column_name)
   const sourceColumnNames = new Set(sourceColumns)

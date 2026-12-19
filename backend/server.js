@@ -2,6 +2,7 @@ import express from 'express'
 import { OAuth2Client } from 'google-auth-library'
 import { Auth, AuthError } from './auth.js'
 import { pool } from './database.js'
+import { JustTcg, JustTcgError } from './justtcg.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
 import { convertUsdPriceToMxnCents, fromCents } from './pricing.js'
@@ -16,6 +17,8 @@ const googleAuthClient = googleClientId ? new OAuth2Client(googleClientId) : nul
 const auth = new Auth({ pool, googleAuthClient, googleClientId })
 const payments = new Payments({ pool })
 const requireAuth = auth.requireAuth()
+const requireAdmin = auth.requireAdmin()
+const justTcg = new JustTcg()
 const defaultPageSize = 12
 const maxPageSize = 48
 const maxPageNumber = 10000
@@ -76,6 +79,89 @@ function respondPaymentError(response, error, context, fallbackMessage) {
 
   console.error(`${context}:`, error.message)
   response.status(500).json({ error: fallbackMessage })
+}
+
+class TcgRequestError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+function respondTcgError(response, error, context, fallbackMessage) {
+  if (error instanceof JustTcgError || error instanceof TcgRequestError) {
+    response.status(error.status).json({ error: error.message })
+    return
+  }
+
+  console.error(`${context}:`, error.message)
+  response.status(500).json({ error: fallbackMessage })
+}
+
+function parseCatalogInput(body) {
+  const tcg = typeof body?.tcg === 'string' ? body.tcg.trim() : ''
+  const name = typeof body?.name === 'string' ? body.name.trim() : ''
+  const setName = typeof body?.setName === 'string' ? body.setName.trim() : ''
+  const productType = typeof body?.productType === 'string' ? body.productType.trim() : ''
+  const description = typeof body?.description === 'string' ? body.description.trim() : ''
+  const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : ''
+
+  if (!tcg || tcg.length > 120 || !name || name.length > 255) {
+    throw new TcgRequestError(400, 'Selecciona un TCG e ingresa un nombre de hasta 255 caracteres.')
+  }
+  if (setName.length > 255 || !productType || productType.length > 80 || description.length > 5000) {
+    throw new TcgRequestError(400, 'Revisa la edición, tipo de producto y descripción.')
+  }
+  if (imageUrl) {
+    let parsedImageUrl
+    try {
+      parsedImageUrl = new URL(imageUrl)
+    } catch {
+      throw new TcgRequestError(400, 'La imagen debe ser una URL HTTPS válida.')
+    }
+    if (
+      parsedImageUrl.protocol !== 'https:' ||
+      parsedImageUrl.username ||
+      parsedImageUrl.password ||
+      imageUrl.length > 2048
+    ) {
+      throw new TcgRequestError(400, 'La imagen debe ser una URL HTTPS pública de hasta 2048 caracteres.')
+    }
+  }
+
+  return {
+    tcg,
+    name,
+    setName: setName || null,
+    productType,
+    description: description || null,
+    imageUrl: imageUrl || null,
+  }
+}
+
+function parseInventoryInput(body) {
+  const catalogId = typeof body?.catalogId === 'number'
+    ? body.catalogId
+    : typeof body?.catalogId === 'string' && /^\d+$/.test(body.catalogId)
+      ? Number(body.catalogId)
+      : NaN
+  const priceMxn = Number(body?.priceMxn)
+  const quantity = body?.quantity
+
+  if (
+    !Number.isSafeInteger(catalogId) ||
+    catalogId < 1 ||
+    !Number.isFinite(priceMxn) ||
+    priceMxn <= 0 ||
+    priceMxn > 100000000 ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > 1000000
+  ) {
+    throw new TcgRequestError(400, 'El precio debe ser mayor a $0 MXN y la cantidad un entero entre 0 y 1,000,000.')
+  }
+
+  return { catalogId, priceMxn: priceMxn.toFixed(2), quantity }
 }
 
 app.get('/api/health', async (_request, response) => {
@@ -283,6 +369,286 @@ app.get('/api/cards', async (request, response) => {
   } catch (error) {
     console.error('Card inventory query failed:', error.message)
     response.status(500).json({ error: 'Unable to load card inventory.' })
+  }
+})
+
+app.get('/api/sealed-products', async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+
+  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({
+      error: 'Use positive page and limit values and a search of at most 100 characters.',
+    })
+    return
+  }
+
+  const queryParameters = []
+  let whereClause = 'WHERE inventory.active = TRUE'
+  const trimmedSearch = search.trim()
+  if (trimmedSearch) {
+    queryParameters.push(`%${trimmedSearch}%`)
+    whereClause += `
+      AND (
+        catalog.name ILIKE $1
+        OR catalog.tcg_name ILIKE $1
+        OR catalog.set_name ILIKE $1
+        OR catalog.product_type ILIKE $1
+        OR catalog.description ILIKE $1
+      )
+    `
+  }
+
+  const limitParameter = queryParameters.length + 1
+  const offsetParameter = queryParameters.length + 2
+  const offset = (page - 1) * limit
+
+  try {
+    const [countResult, productsResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT COUNT(*)::int AS total
+          FROM public.tcg_sealed_inventory AS inventory
+          JOIN public.tcg_sealed_catalog AS catalog ON catalog.id = inventory.catalog_id
+          ${whereClause}
+        `,
+        queryParameters,
+      ),
+      pool.query(
+        `
+          SELECT
+            inventory.id,
+            'sealed'::text AS inventory_type,
+            inventory.tcg,
+            catalog.tcg_name,
+            catalog.name,
+            catalog.set_name,
+            catalog.product_type,
+            catalog.description,
+            catalog.image_url,
+            inventory.price_mxn,
+            inventory.quantity
+          FROM public.tcg_sealed_inventory AS inventory
+          JOIN public.tcg_sealed_catalog AS catalog ON catalog.id = inventory.catalog_id
+          ${whereClause}
+          ORDER BY inventory.updated_at DESC, inventory.id DESC
+          LIMIT $${limitParameter}
+          OFFSET $${offsetParameter}
+        `,
+        [...queryParameters, limit, offset],
+      ),
+    ])
+
+    response.json({
+      items: productsResult.rows,
+      page,
+      limit,
+      total: countResult.rows[0].total,
+    })
+  } catch (error) {
+    console.error('Sealed product inventory query failed:', error.message)
+    response.status(500).json({ error: 'Unable to load sealed product inventory.' })
+  }
+})
+
+app.get('/api/admin/tcg/games', requireAdmin, async (_request, response) => {
+  try {
+    response.json({ games: await justTcg.getGames() })
+  } catch (error) {
+    respondTcgError(response, error, 'JustTCG games lookup failed', 'No se pudieron cargar los juegos de JustTCG.')
+  }
+})
+
+app.get('/api/admin/tcg/catalog', requireAdmin, async (_request, response) => {
+  try {
+    const result = await pool.query(
+      `
+        SELECT
+          catalog.id,
+          catalog.tcg,
+          catalog.tcg_name,
+          catalog.name,
+          catalog.set_name,
+          catalog.product_type,
+          catalog.description,
+          catalog.image_url,
+          inventory.id AS inventory_id,
+          inventory.price_mxn,
+          inventory.quantity,
+          inventory.active
+        FROM public.tcg_sealed_catalog AS catalog
+        LEFT JOIN public.tcg_sealed_inventory AS inventory
+          ON inventory.catalog_id = catalog.id
+        ORDER BY catalog.tcg_name, catalog.name, catalog.id
+      `,
+    )
+    response.json({ items: result.rows })
+  } catch (error) {
+    console.error('Sealed product catalog query failed:', error.message)
+    response.status(500).json({ error: 'No se pudo cargar el catálogo de productos sellados.' })
+  }
+})
+
+app.post('/api/admin/tcg/catalog', requireAdmin, async (request, response) => {
+  try {
+    const product = parseCatalogInput(request.body)
+    const games = await justTcg.getGames()
+    const game = games.find((item) => item.id === product.tcg)
+    if (!game) {
+      throw new TcgRequestError(400, 'El TCG seleccionado no aparece en la lista de juegos de JustTCG.')
+    }
+
+    const result = await pool.query(
+      `
+        INSERT INTO public.tcg_sealed_catalog (
+          tcg, tcg_name, name, set_name, product_type, description, image_url
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, tcg, tcg_name, name, set_name, product_type, description, image_url
+      `,
+      [
+        game.id,
+        game.name,
+        product.name,
+        product.setName,
+        product.productType,
+        product.description,
+        product.imageUrl,
+      ],
+    )
+    response.status(201).json({ item: result.rows[0] })
+  } catch (error) {
+    respondTcgError(response, error, 'Sealed product catalog creation failed', 'No se pudo guardar el producto en el catálogo.')
+  }
+})
+
+app.post('/api/admin/tcg/catalog/:id', requireAdmin, async (request, response) => {
+  const id = parsePageParameter(request.params.id, null, Number.MAX_SAFE_INTEGER)
+  if (id === null) {
+    response.status(400).json({ error: 'El identificador del producto no es válido.' })
+    return
+  }
+
+  try {
+    const product = parseCatalogInput(request.body)
+    const games = await justTcg.getGames()
+    const game = games.find((item) => item.id === product.tcg)
+    if (!game) {
+      throw new TcgRequestError(400, 'El TCG seleccionado no aparece en la lista de juegos de JustTCG.')
+    }
+
+    const result = await pool.query(
+      `
+        UPDATE public.tcg_sealed_catalog
+        SET tcg = $2, tcg_name = $3, name = $4, set_name = $5,
+          product_type = $6, description = $7, image_url = $8,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+        RETURNING id, tcg, tcg_name, name, set_name, product_type, description, image_url
+      `,
+      [
+        id,
+        game.id,
+        game.name,
+        product.name,
+        product.setName,
+        product.productType,
+        product.description,
+        product.imageUrl,
+      ],
+    )
+    if (!result.rows[0]) {
+      response.status(404).json({ error: 'No se encontró el producto del catálogo.' })
+      return
+    }
+    response.json({ item: result.rows[0] })
+  } catch (error) {
+    respondTcgError(response, error, 'Sealed product catalog update failed', 'No se pudo actualizar el producto del catálogo.')
+  }
+})
+
+app.get('/api/admin/tcg/inventory', requireAdmin, async (_request, response) => {
+  try {
+    const result = await pool.query(
+      `
+        SELECT
+          inventory.id,
+          inventory.catalog_id,
+          inventory.tcg,
+          catalog.tcg_name,
+          catalog.name,
+          catalog.set_name,
+          catalog.product_type,
+          catalog.image_url,
+          inventory.price_mxn,
+          inventory.quantity,
+          inventory.active
+        FROM public.tcg_sealed_inventory AS inventory
+        JOIN public.tcg_sealed_catalog AS catalog ON catalog.id = inventory.catalog_id
+        ORDER BY inventory.updated_at DESC, inventory.id DESC
+      `,
+    )
+    response.json({ items: result.rows })
+  } catch (error) {
+    console.error('Sealed product inventory admin query failed:', error.message)
+    response.status(500).json({ error: 'No se pudo cargar el inventario de productos sellados.' })
+  }
+})
+
+app.post('/api/admin/tcg/inventory', requireAdmin, async (request, response) => {
+  try {
+    const { catalogId, priceMxn, quantity } = parseInventoryInput(request.body)
+    const result = await pool.query(
+      `
+        INSERT INTO public.tcg_sealed_inventory (catalog_id, tcg, price_mxn, quantity)
+        SELECT id, tcg, $2, $3
+        FROM public.tcg_sealed_catalog
+        WHERE id = $1
+        ON CONFLICT (catalog_id) DO UPDATE
+        SET price_mxn = EXCLUDED.price_mxn,
+          quantity = EXCLUDED.quantity,
+          active = TRUE,
+          updated_at = CURRENT_TIMESTAMP
+        RETURNING id, catalog_id, tcg, price_mxn, quantity, active
+      `,
+      [catalogId, priceMxn, quantity],
+    )
+    if (!result.rows[0]) {
+      response.status(404).json({ error: 'No se encontró el producto del catálogo.' })
+      return
+    }
+    response.status(201).json({ item: result.rows[0] })
+  } catch (error) {
+    respondTcgError(response, error, 'Sealed product inventory update failed', 'No se pudo guardar el inventario del producto.')
+  }
+})
+
+app.post('/api/admin/tcg/inventory/:id/availability', requireAdmin, async (request, response) => {
+  const id = parsePageParameter(request.params.id, null, Number.MAX_SAFE_INTEGER)
+  if (id === null || typeof request.body?.active !== 'boolean') {
+    response.status(400).json({ error: 'El identificador y el estado del producto deben ser válidos.' })
+    return
+  }
+
+  try {
+    const result = await pool.query(
+      `
+        UPDATE public.tcg_sealed_inventory
+        SET active = $2, updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+        RETURNING id, active
+      `,
+      [id, request.body.active],
+    )
+    if (!result.rows[0]) {
+      response.status(404).json({ error: 'No se encontró el producto en inventario.' })
+      return
+    }
+    response.json({ item: result.rows[0] })
+  } catch (error) {
+    console.error('Sealed product availability update failed:', error.message)
+    response.status(500).json({ error: 'No se pudo actualizar la disponibilidad del producto.' })
   }
 })
 
