@@ -2,10 +2,10 @@ import express from 'express'
 import { OAuth2Client } from 'google-auth-library'
 import { Auth, AuthError } from './auth.js'
 import { pool } from './database.js'
-import { JustTcg, JustTcgError } from './justtcg.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
 import { convertUsdPriceToMxnCents, fromCents } from './pricing.js'
+import { TcgCsvClient, TcgCsvError, syncTcgCsvCatalog } from './tcgcsv-catalog.js'
 
 const app = express()
 const port = Number(process.env.PORT || 3001)
@@ -18,10 +18,18 @@ const auth = new Auth({ pool, googleAuthClient, googleClientId })
 const payments = new Payments({ pool })
 const requireAuth = auth.requireAuth()
 const requireAdmin = auth.requireAdmin()
-const justTcg = new JustTcg()
+const tcgCsv = new TcgCsvClient()
 const defaultPageSize = 12
 const maxPageSize = 48
 const maxPageNumber = 10000
+let tcgCatalogSyncPromise = null
+let tcgCatalogSyncState = {
+  running: false,
+  status: 'idle',
+  groupsProcessed: 0,
+  groupsTotal: 0,
+  productsProcessed: 0,
+}
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('PORT must be a valid TCP port.')
@@ -89,7 +97,7 @@ class TcgRequestError extends Error {
 }
 
 function respondTcgError(response, error, context, fallbackMessage) {
-  if (error instanceof JustTcgError || error instanceof TcgRequestError) {
+  if (error instanceof TcgCsvError || error instanceof TcgRequestError) {
     response.status(error.status).json({ error: error.message })
     return
   }
@@ -162,6 +170,52 @@ function parseInventoryInput(body) {
   }
 
   return { catalogId, priceMxn: priceMxn.toFixed(2), quantity }
+}
+
+function startTcgCatalogSync(force = false) {
+  if (tcgCatalogSyncPromise) return false
+
+  tcgCatalogSyncState = {
+    running: true,
+    status: 'running',
+    groupsProcessed: 0,
+    groupsTotal: 0,
+    productsProcessed: 0,
+    error: null,
+  }
+  const syncPromise = syncTcgCsvCatalog(pool, {
+    tcgCsv,
+    force,
+    onProgress(progress) {
+      tcgCatalogSyncState = {
+        ...tcgCatalogSyncState,
+        ...progress,
+      }
+    },
+  })
+    .then((result) => {
+      tcgCatalogSyncState = {
+        ...tcgCatalogSyncState,
+        running: false,
+        status: result.status,
+        groupsProcessed: result.groups,
+        productsProcessed: result.products,
+      }
+    })
+    .catch((error) => {
+      console.error('TCGCSV sealed catalog synchronization failed:', error.message)
+      tcgCatalogSyncState = {
+        ...tcgCatalogSyncState,
+        running: false,
+        status: 'error',
+        error: error.message,
+      }
+    })
+    .finally(() => {
+      tcgCatalogSyncPromise = null
+    })
+  tcgCatalogSyncPromise = syncPromise
+  return true
 }
 
 app.get('/api/health', async (_request, response) => {
@@ -385,7 +439,7 @@ app.get('/api/sealed-products', async (request, response) => {
   }
 
   const queryParameters = []
-  let whereClause = 'WHERE inventory.active = TRUE'
+  let whereClause = 'WHERE inventory.active = TRUE AND catalog.source_active = TRUE'
   const trimmedSearch = search.trim()
   if (trimmedSearch) {
     queryParameters.push(`%${trimmedSearch}%`)
@@ -452,12 +506,41 @@ app.get('/api/sealed-products', async (request, response) => {
   }
 })
 
-app.get('/api/admin/tcg/games', requireAdmin, async (_request, response) => {
+app.get('/api/admin/tcg/categories', requireAdmin, async (_request, response) => {
   try {
-    response.json({ games: await justTcg.getGames() })
+    response.json({ categories: await tcgCsv.getCategories() })
   } catch (error) {
-    respondTcgError(response, error, 'JustTCG games lookup failed', 'No se pudieron cargar los juegos de JustTCG.')
+    respondTcgError(response, error, 'TCGCSV categories lookup failed', 'No se pudieron cargar las categorías de TCGCSV.')
   }
+})
+
+app.get('/api/admin/tcg/catalog/sync-status', requireAdmin, async (_request, response) => {
+  try {
+    const result = await pool.query(
+      `
+        SELECT last_synced_at, product_count, group_count
+        FROM public.tcg_catalog_sync
+        WHERE category_id = '1'
+      `,
+    )
+    const lastSync = result.rows[0]
+    response.json({
+      sync: {
+        ...tcgCatalogSyncState,
+        lastSyncedAt: lastSync?.last_synced_at || null,
+        lastProductCount: lastSync?.product_count ?? null,
+        lastGroupCount: lastSync?.group_count ?? null,
+      },
+    })
+  } catch (error) {
+    console.error('TCGCSV catalog sync status query failed:', error.message)
+    response.status(500).json({ error: 'No se pudo consultar la sincronización del catálogo.' })
+  }
+})
+
+app.post('/api/admin/tcg/catalog/sync', requireAdmin, (_request, response) => {
+  const started = startTcgCatalogSync(true)
+  response.status(started ? 202 : 200).json({ sync: tcgCatalogSyncState })
 })
 
 app.get('/api/admin/tcg/catalog', requireAdmin, async (_request, response) => {
@@ -468,11 +551,17 @@ app.get('/api/admin/tcg/catalog', requireAdmin, async (_request, response) => {
           catalog.id,
           catalog.tcg,
           catalog.tcg_name,
+          catalog.external_product_id,
+          catalog.group_id,
+          catalog.group_name,
           catalog.name,
           catalog.set_name,
           catalog.product_type,
           catalog.description,
           catalog.image_url,
+          catalog.product_url,
+          catalog.market_price_usd,
+          catalog.source_active,
           inventory.id AS inventory_id,
           inventory.price_mxn,
           inventory.quantity,
@@ -493,10 +582,10 @@ app.get('/api/admin/tcg/catalog', requireAdmin, async (_request, response) => {
 app.post('/api/admin/tcg/catalog', requireAdmin, async (request, response) => {
   try {
     const product = parseCatalogInput(request.body)
-    const games = await justTcg.getGames()
-    const game = games.find((item) => item.id === product.tcg)
-    if (!game) {
-      throw new TcgRequestError(400, 'El TCG seleccionado no aparece en la lista de juegos de JustTCG.')
+    const categories = await tcgCsv.getCategories()
+    const category = categories.find((item) => item.id === product.tcg)
+    if (!category) {
+      throw new TcgRequestError(400, 'Selecciona una categoría de TCGCSV válida.')
     }
 
     const result = await pool.query(
@@ -508,8 +597,8 @@ app.post('/api/admin/tcg/catalog', requireAdmin, async (request, response) => {
         RETURNING id, tcg, tcg_name, name, set_name, product_type, description, image_url
       `,
       [
-        game.id,
-        game.name,
+        category.id,
+        category.name,
         product.name,
         product.setName,
         product.productType,
@@ -532,10 +621,10 @@ app.post('/api/admin/tcg/catalog/:id', requireAdmin, async (request, response) =
 
   try {
     const product = parseCatalogInput(request.body)
-    const games = await justTcg.getGames()
-    const game = games.find((item) => item.id === product.tcg)
-    if (!game) {
-      throw new TcgRequestError(400, 'El TCG seleccionado no aparece en la lista de juegos de JustTCG.')
+    const categories = await tcgCsv.getCategories()
+    const category = categories.find((item) => item.id === product.tcg)
+    if (!category) {
+      throw new TcgRequestError(400, 'Selecciona una categoría de TCGCSV válida.')
     }
 
     const result = await pool.query(
@@ -544,13 +633,13 @@ app.post('/api/admin/tcg/catalog/:id', requireAdmin, async (request, response) =
         SET tcg = $2, tcg_name = $3, name = $4, set_name = $5,
           product_type = $6, description = $7, image_url = $8,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1
+        WHERE id = $1 AND external_product_id IS NULL
         RETURNING id, tcg, tcg_name, name, set_name, product_type, description, image_url
       `,
       [
         id,
-        game.id,
-        game.name,
+        category.id,
+        category.name,
         product.name,
         product.setName,
         product.productType,
@@ -686,9 +775,17 @@ const magicCatalogSyncInterval = setInterval(refreshMagicCatalog, 24 * 60 * 60 *
 magicCatalogSyncInterval.unref()
 refreshMagicCatalog()
 
+const tcgCatalogSyncInterval = setInterval(
+  () => startTcgCatalogSync(false),
+  24 * 60 * 60 * 1000,
+)
+tcgCatalogSyncInterval.unref()
+startTcgCatalogSync(false)
+
 function shutdown() {
   clearInterval(reservationCleanupInterval)
   clearInterval(magicCatalogSyncInterval)
+  clearInterval(tcgCatalogSyncInterval)
   server.close((error) => {
     if (error) {
       console.error('Backend shutdown failed:', error.message)

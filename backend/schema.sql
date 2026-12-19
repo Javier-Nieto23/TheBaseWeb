@@ -83,18 +83,49 @@ CREATE TABLE IF NOT EXISTS public.tcg_sealed_catalog (
   id BIGSERIAL PRIMARY KEY,
   tcg VARCHAR(120) NOT NULL,
   tcg_name VARCHAR(150) NOT NULL,
+  external_product_id BIGINT,
+  group_id BIGINT,
+  category_id INTEGER,
+  group_name VARCHAR(255),
   name VARCHAR(255) NOT NULL,
   set_name VARCHAR(255),
   product_type VARCHAR(80) NOT NULL,
   description TEXT,
   image_url TEXT,
+  product_url TEXT,
+  market_price_usd NUMERIC(12, 2),
+  source_updated_at TIMESTAMPTZ,
+  source_active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_seen_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (id, tcg)
 );
 
+ALTER TABLE public.tcg_sealed_catalog
+  ADD COLUMN IF NOT EXISTS external_product_id BIGINT,
+  ADD COLUMN IF NOT EXISTS group_id BIGINT,
+  ADD COLUMN IF NOT EXISTS category_id INTEGER,
+  ADD COLUMN IF NOT EXISTS group_name VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS product_url TEXT,
+  ADD COLUMN IF NOT EXISTS market_price_usd NUMERIC(12, 2),
+  ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS source_active BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS tcg_sealed_catalog_search_idx
   ON public.tcg_sealed_catalog (name);
+
+CREATE UNIQUE INDEX IF NOT EXISTS tcg_sealed_catalog_external_product_idx
+  ON public.tcg_sealed_catalog (tcg, external_product_id)
+  WHERE external_product_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.tcg_catalog_sync (
+  category_id VARCHAR(20) PRIMARY KEY,
+  last_synced_at TIMESTAMPTZ NOT NULL,
+  product_count INTEGER NOT NULL,
+  group_count INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS public.tcg_sealed_inventory (
   id BIGSERIAL PRIMARY KEY,

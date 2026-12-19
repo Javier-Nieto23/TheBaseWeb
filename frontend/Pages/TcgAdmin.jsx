@@ -67,13 +67,14 @@ function StockControls({ product, onSave, onToggle, busy }) {
 }
 
 function TcgAdmin({ onBack }) {
-  const [games, setGames] = useState([])
+  const [categories, setCategories] = useState([])
   const [catalog, setCatalog] = useState([])
   const [loading, setLoading] = useState(true)
-  const [gamesError, setGamesError] = useState('')
+  const [categoriesError, setCategoriesError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  const [syncStatus, setSyncStatus] = useState({ running: false, status: 'checking' })
   const [editingId, setEditingId] = useState(null)
   const [catalogForm, setCatalogForm] = useState({
     tcg: '',
@@ -94,21 +95,22 @@ function TcgAdmin({ onBack }) {
 
     async function loadData() {
       setLoading(true)
-      const [gamesResult, catalogResult] = await Promise.allSettled([
-        fetchJson('/api/admin/tcg/games'),
+      const [categoriesResult, catalogResult, syncResult] = await Promise.allSettled([
+        fetchJson('/api/admin/tcg/categories'),
         fetchJson('/api/admin/tcg/catalog'),
+        fetchJson('/api/admin/tcg/catalog/sync-status'),
       ])
       if (!active) return
 
-      if (gamesResult.status === 'fulfilled') {
-        setGames(gamesResult.value.games)
-        setGamesError('')
+      if (categoriesResult.status === 'fulfilled') {
+        setCategories(categoriesResult.value.categories)
+        setCategoriesError('')
         setCatalogForm((current) => ({
           ...current,
-          tcg: current.tcg || gamesResult.value.games[0]?.id || '',
+          tcg: current.tcg || categoriesResult.value.categories[0]?.id || '',
         }))
       } else {
-        setGamesError(gamesResult.reason.message)
+        setCategoriesError(categoriesResult.reason.message)
       }
 
       if (catalogResult.status === 'fulfilled') {
@@ -116,6 +118,11 @@ function TcgAdmin({ onBack }) {
         setError('')
       } else {
         setError(catalogResult.reason.message)
+      }
+      if (syncResult.status === 'fulfilled') {
+        setSyncStatus(syncResult.value.sync)
+      } else {
+        setError(syncResult.reason.message)
       }
       setLoading(false)
     }
@@ -126,10 +133,39 @@ function TcgAdmin({ onBack }) {
     }
   }, [])
 
+  useEffect(() => {
+    if (!syncStatus.running) return undefined
+
+    let active = true
+    let timeout
+    async function refreshSyncStatus() {
+      try {
+        const data = await fetchJson('/api/admin/tcg/catalog/sync-status')
+        if (!active) return
+        setSyncStatus(data.sync)
+        if (!data.sync.running && data.sync.status === 'updated') {
+          await loadCatalog()
+        }
+      } catch (requestError) {
+        if (active) setError(requestError.message)
+      }
+
+      if (active && syncStatus.running) {
+        timeout = window.setTimeout(refreshSyncStatus, 2500)
+      }
+    }
+
+    timeout = window.setTimeout(refreshSyncStatus, 1500)
+    return () => {
+      active = false
+      window.clearTimeout(timeout)
+    }
+  }, [syncStatus.running])
+
   function resetForm() {
     setEditingId(null)
     setCatalogForm({
-      tcg: games[0]?.id || '',
+      tcg: categories[0]?.id || '',
       name: '',
       setName: '',
       productType: productTypes[0],
@@ -217,6 +253,18 @@ function TcgAdmin({ onBack }) {
     }
   }
 
+  async function synchronizeCatalog() {
+    setError('')
+    setNotice('')
+    try {
+      const data = await fetchJson('/api/admin/tcg/catalog/sync', { method: 'POST' })
+      setSyncStatus(data.sync)
+      setNotice('Sincronización del catálogo iniciada.')
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
   return (
     <main className="tcg-admin-page">
       <header className="tcg-admin-header">
@@ -226,13 +274,13 @@ function TcgAdmin({ onBack }) {
         <p>THE BASE · ADMINISTRACIÓN</p>
         <h1>Catálogo de producto sellado</h1>
         <span>
-          JustTCG proporciona la lista de juegos; la información del producto, la imagen y el precio se capturan aquí.
+          TCGCSV precarga los productos sellados de Magic y sus imágenes. El precio de mercado es solo una referencia; el precio MXN de venta se define en el inventario.
         </span>
       </header>
 
-      {gamesError && (
+      {categoriesError && (
         <div className="tcg-admin-message is-error" role="alert">
-          No se pudo consultar la lista de juegos: {gamesError}
+          No se pudo cargar la categoría de TCGCSV: {categoriesError}
         </div>
       )}
       {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
@@ -241,19 +289,47 @@ function TcgAdmin({ onBack }) {
       <section className="tcg-admin-panel">
         <div className="tcg-admin-panel-heading">
           <p>CATÁLOGO DE REFERENCIA</p>
-          <h2>{editingId ? 'Editar producto' : 'Agregar producto sellado'}</h2>
+          <h2>Sincronización del catálogo Magic</h2>
+          <span>
+            {syncStatus.running
+              ? `Cargando grupo ${syncStatus.groupsProcessed || 0} de ${syncStatus.groupsTotal || '...'}; ${syncStatus.productsProcessed || 0} productos sellados encontrados.`
+              : syncStatus.lastSyncedAt
+                ? `Última sincronización: ${new Date(syncStatus.lastSyncedAt).toLocaleString('es-MX')}. ${syncStatus.lastProductCount} productos revisados.`
+                : 'El catálogo aún no se ha sincronizado.'}
+          </span>
+        </div>
+        <button
+          className="tcg-sync-button"
+          disabled={syncStatus.running}
+          onClick={synchronizeCatalog}
+          type="button"
+        >
+          {syncStatus.running ? 'Sincronizando...' : 'Sincronizar ahora'}
+        </button>
+        {syncStatus.status === 'error' && (
+          <p className="tcg-sync-error" role="alert">
+            La última sincronización falló: {syncStatus.error || 'revisa los registros del backend.'}
+          </p>
+        )}
+      </section>
+
+      <section className="tcg-admin-panel">
+        <div className="tcg-admin-panel-heading">
+          <p>CATÁLOGO MANUAL</p>
+          <h2>{editingId ? 'Editar producto propio' : 'Agregar producto propio'}</h2>
+          <span>Usa este formulario solo para productos que no estén disponibles en el catálogo de TCGCSV.</span>
         </div>
         <form className="tcg-catalog-form" onSubmit={submitCatalog}>
           <label>
-            Juego / TCG
+            Categoría / TCG
             <select
               onChange={(event) => setCatalogForm({ ...catalogForm, tcg: event.target.value })}
               required
               value={catalogForm.tcg}
             >
-              <option value="">Selecciona un juego</option>
-              {games.map((game) => (
-                <option key={game.id} value={game.id}>{game.name}</option>
+              <option value="">Selecciona una categoría</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>{category.name}</option>
               ))}
             </select>
           </label>
@@ -305,7 +381,7 @@ function TcgAdmin({ onBack }) {
             />
           </label>
           <div className="tcg-form-actions">
-            <button disabled={saving || games.length === 0} type="submit">
+            <button disabled={saving || categories.length === 0} type="submit">
               {saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Agregar al catálogo'}
             </button>
             {editingId && (
@@ -340,13 +416,37 @@ function TcgAdmin({ onBack }) {
                   <p>{product.tcg_name} · {product.product_type}</p>
                   <h3>{product.name}</h3>
                   {product.set_name && <span>{product.set_name}</span>}
-                  <button
-                    className="tcg-edit-button"
-                    onClick={() => editCatalogItem(product)}
-                    type="button"
-                  >
-                    Editar referencia
-                  </button>
+                  {product.external_product_id ? (
+                    <>
+                      <span>
+                        TCGCSV #{product.external_product_id}
+                        {product.market_price_usd !== null && product.market_price_usd !== undefined
+                          ? ` · Mercado: ${new Intl.NumberFormat('en-US', {
+                            style: 'currency',
+                            currency: 'USD',
+                          }).format(Number(product.market_price_usd))}`
+                          : ' · Sin precio de mercado'}
+                      </span>
+                      {product.product_url && (
+                        <a
+                          className="tcg-edit-button"
+                          href={product.product_url}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          Ver referencia externa
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      className="tcg-edit-button"
+                      onClick={() => editCatalogItem(product)}
+                      type="button"
+                    >
+                      Editar referencia
+                    </button>
+                  )}
                 </div>
                 <StockControls
                   busy={saving}

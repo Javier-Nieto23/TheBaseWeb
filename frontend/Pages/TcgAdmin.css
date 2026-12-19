@@ -23,6 +23,28 @@
   font-size: 11px;
 }
 
+.tcg-sync-button {
+  min-height: 40px;
+  padding: 0 15px;
+  border: 1px solid #e50914;
+  color: #fff;
+  background: #e50914;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tcg-sync-button:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+
+.tcg-sync-error {
+  margin: 12px 0 0;
+  color: #ffd1d1;
+  font-size: 11px;
+}
+
 .tcg-admin-header > p,
 .tcg-admin-panel-heading > p {
   margin: 0 0 9px;
