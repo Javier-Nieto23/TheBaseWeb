@@ -1,0 +1,69 @@
+.whatsapp-help-button {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 19;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 17px 9px 10px;
+  border: 1px solid rgba(215, 183, 101, .52);
+  border-radius: 999px;
+  color: #f4f0e7;
+  background: linear-gradient(135deg, #25251f, #151612);
+  box-shadow: 0 10px 30px #0009, inset 0 1px #ffffff0c;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .035em;
+  text-decoration: none;
+  transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+.whatsapp-help-button:hover {
+  transform: translateY(-3px);
+  border-color: #e8c66e;
+  box-shadow: 0 14px 34px #000b, 0 0 18px #d7b76520;
+}
+
+.whatsapp-help-button:focus-visible {
+  outline: 2px solid #e8c66e;
+  outline-offset: 4px;
+}
+
+.whatsapp-help-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: #25d366;
+}
+
+.whatsapp-help-icon svg {
+  display: block;
+  width: 23px;
+  height: 23px;
+}
+
+@media (max-width: 600px) {
+  .whatsapp-help-button {
+    right: 14px;
+    bottom: 14px;
+    gap: 8px;
+    padding: 7px 13px 7px 8px;
+    font-size: 10px;
+  }
+
+  .whatsapp-help-icon {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+
+  .whatsapp-help-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+}

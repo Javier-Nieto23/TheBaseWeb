@@ -1235,7 +1235,7 @@ h2 em,
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 20px 7.2%;
+  padding: 20px 7.2% 76px;
   border-top: 1px solid var(--line);
 }
 
@@ -1243,8 +1243,7 @@ h2 em,
   width: 104px;
 }
 
-.site-footer p,
-.site-footer a:last-child {
+.site-footer p {
   color: #8f8d84;
   font-size: 9px;
 }
@@ -1254,14 +1253,10 @@ h2 em,
   color: #68675f;
 }
 
-.site-footer a:last-child:hover {
-  color: var(--gold-light);
-}
-
 .toast {
   position: fixed;
   right: 24px;
-  bottom: 24px;
+  bottom: 84px;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -2176,7 +2171,7 @@ h2 em,
     min-height: 120px;
     flex-wrap: wrap;
     gap: 10px 18px;
-    padding: 20px 6%;
+    padding: 20px 6% 76px;
   }
 
   .site-footer p {
@@ -2187,10 +2182,6 @@ h2 em,
 
   .site-footer p span {
     margin-left: 5px;
-  }
-
-  .site-footer a:last-child {
-    margin-left: auto;
   }
 
   .login-page {
@@ -2570,8 +2561,7 @@ h2 em,
   background: rgba(242, 13, 24, .15);
 }
 
-.site-footer p,
-.site-footer a:last-child {
+.site-footer p {
   color: #aaa;
 }
 
@@ -2761,8 +2751,7 @@ h2 em,
   }
 
   .button-outline,
-  .site-footer p,
-  .site-footer a:last-child {
+  .site-footer p {
     font-size: 12px;
   }
 

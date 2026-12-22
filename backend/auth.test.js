@@ -38,3 +38,48 @@ test('admin middleware allows an administrator and attaches the session user', a
   await auth.requireAdmin()(request, {}, () => {})
   assert.deepEqual(request.authUser, user)
 })
+
+test('email registration stores a password hash and accepts it at sign-in', async () => {
+  const input = {
+    email: 'player@example.com',
+    username: 'player',
+    password: 'secure-password-123',
+    fullName: 'Test Player',
+  }
+  const user = {
+    id: 6,
+    username: input.username,
+    fullName: input.fullName,
+    email: input.email,
+    role: 'cliente',
+  }
+  let storedPassword
+  const pool = {
+    async query(sql, parameters = []) {
+      if (sql.includes('INSERT INTO public.users')) {
+        storedPassword = parameters[1]
+        return { rows: [user] }
+      }
+      if (sql.includes('FROM public.users') && sql.includes('password, is_active')) {
+        return {
+          rows: [{ ...user, password: storedPassword, is_active: true }],
+        }
+      }
+      return { rows: [] }
+    },
+  }
+  const auth = new Auth({ pool })
+  const response = { setHeader() {} }
+
+  const registeredUser = await auth.registerWithEmail(input, response)
+
+  assert.match(storedPassword, /^\$scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/)
+  assert.notEqual(storedPassword, input.password)
+  assert.deepEqual(registeredUser, user)
+
+  const signedInUser = await auth.signInWithPassword(
+    { identifier: input.email, password: input.password },
+    response,
+  )
+  assert.deepEqual(signedInUser, user)
+})

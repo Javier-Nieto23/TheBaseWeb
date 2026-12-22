@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../api.js'
 import { getProductSearchIntent } from '../../shared/product-search.js'
 import './Schedule.css'
+import './WhatsAppHelp.css'
 import gundamLogo from "../images/TCG's/Gundam Beta TCG Logo.avif"
 import logo from '../images/logo.png'
 import magicLogo from "../images/TCG's/gcYrmy5q9f.png"
@@ -403,12 +404,7 @@ function Dashboard({
 
   return (
     <div className="storefront">
-      <div className="announcement">
-        <Icon name="spark" size={15} />
-        <span>Envío gratis en pedidos mayores a $100 USD</span>
-        <span className="announcement-divider">·</span>
-        <span>Tu próxima carta favorita está aquí</span>
-      </div>
+
 
       <header className="site-header">
         <a className="brand" href="#inicio" aria-label="The Base, inicio">
@@ -753,13 +749,12 @@ function Dashboard({
                 <ul className="schedule-events">
                   {events.map(({ game, logo: gameLogo, logoType, time }) => (
                     <li
-                      className={`schedule-event${
-                        logoType === 'one-piece' ||
-                        logoType === 'pokemon' ||
-                        logoType === 'gundam'
+                      className={`schedule-event${logoType === 'one-piece' ||
+                          logoType === 'pokemon' ||
+                          logoType === 'gundam'
                           ? ' schedule-event-spaced'
                           : ''
-                      }`}
+                        }`}
                       key={`${game}-${time}`}
                     >
                       <img
@@ -827,8 +822,21 @@ function Dashboard({
           <img className="brand-logo" src={logo} alt="" />
         </a>
         <p>Hecho para quienes viven el juego. <span>© 2026 The Base</span></p>
-        <a href="mailto:hola@manamarket.example">¿Necesitas ayuda?</a>
       </footer>
+      <a
+        aria-label="Solicitar ayuda por WhatsApp al 664 725 3499"
+        className="whatsapp-help-button"
+        href="https://wa.me/526647253499?text=Hola%2C%20necesito%20ayuda%20con%20The%20Base."
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        <span aria-hidden="true" className="whatsapp-help-icon">
+          <svg viewBox="0 0 32 32" fill="currentColor">
+            <path d="M16.02 3.2A12.78 12.78 0 0 0 5.14 22.68L3.5 28.5l5.97-1.57A12.8 12.8 0 1 0 16.02 3.2Zm0 23.35c-2.05 0-4.06-.55-5.82-1.6l-.42-.25-3.45.91.92-3.36-.27-.44a10.53 10.53 0 1 1 9.04 4.74Zm5.78-7.89c-.32-.16-1.9-.94-2.2-1.05-.3-.11-.51-.16-.72.16-.21.32-.83 1.05-1.02 1.27-.19.22-.38.24-.7.08-.32-.16-1.36-.5-2.59-1.6-.96-.86-1.6-1.92-1.79-2.24-.19-.32-.02-.49.14-.65.14-.14.32-.38.48-.57.16-.19.21-.32.32-.54.11-.22.05-.41-.03-.57-.08-.16-.72-1.73-.99-2.37-.26-.62-.52-.54-.72-.55h-.62c-.22 0-.57.08-.86.41-.3.32-1.13 1.1-1.13 2.67s1.16 3.1 1.32 3.32c.16.22 2.28 3.48 5.52 4.88.77.33 1.37.53 1.84.68.77.24 1.47.21 2.02.13.62-.09 1.9-.78 2.17-1.54.27-.76.27-1.41.19-1.54-.08-.13-.29-.21-.61-.38Z" />
+          </svg>
+        </span>
+        <span>Ayuda por WhatsApp</span>
+      </a>
       {notice && <div className="toast" role="status"><Icon name="check" size={17} />{notice}</div>}
     </div>
   )
