@@ -541,8 +541,13 @@ h2 em,
   animation: card-turn-front 1.5s cubic-bezier(.22, .68, .2, 1) .15s both;
 }
 
-.card-yamato .hero-card-motion {
+.hero-card-slot-center .hero-card-motion {
   animation: card-float 6s ease-in-out infinite;
+}
+
+.hero-card-slot-left .hero-card-motion,
+.hero-card-slot-right .hero-card-motion {
+  animation: card-float-subtle 7s ease-in-out infinite;
 }
 
 .card-spider-man {
@@ -662,7 +667,6 @@ h2 em,
   border-radius: 12px;
   background: #1b1b1b;
   box-shadow: 0 16px 38px rgba(0, 0, 0, .35);
-  transition: transform .35s ease, border-color .35s ease;
 }
 
 .gallery-card:nth-child(3n + 1) {
@@ -677,22 +681,11 @@ h2 em,
   transform: rotate(-1deg) translateY(4px);
 }
 
-.gallery-card:hover {
-  z-index: 1;
-  border-color: #f20d18;
-  transform: translateY(-7px) rotate(0) scale(1.035);
-}
-
 .gallery-card img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform .6s cubic-bezier(.2, .8, .2, 1);
-}
-
-.gallery-card:hover img {
-  transform: scale(1.07);
 }
 
 .gallery-card figcaption {
@@ -710,11 +703,6 @@ h2 em,
 
 .gallery-card figcaption span {
   color: #f20d18;
-}
-
-.gallery-track-container:hover .gallery-track,
-.gallery-track-container:focus-within .gallery-track {
-  animation-play-state: paused;
 }
 
 .category-strip {
@@ -1759,8 +1747,12 @@ h2 em,
 }
 
 @keyframes gallery-scroll {
-  to {
+  from {
     transform: translateX(-50%);
+  }
+
+  to {
+    transform: translateX(0);
   }
 }
 
@@ -1773,6 +1765,18 @@ h2 em,
 
   50% {
     transform: rotate(3deg) translateY(-9px);
+  }
+}
+
+@keyframes card-float-subtle {
+
+  0%,
+  100% {
+    transform: rotate(1deg) translateY(0);
+  }
+
+  50% {
+    transform: rotate(-1deg) translateY(-2px);
   }
 }
 

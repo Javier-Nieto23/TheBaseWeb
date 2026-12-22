@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../api.js'
 import { getProductSearchIntent } from '../../shared/product-search.js'
+import './Schedule.css'
+import gundamLogo from "../images/TCG's/Gundam Beta TCG Logo.avif"
 import logo from '../images/logo.png'
+import magicLogo from "../images/TCG's/gcYrmy5q9f.png"
+import onePieceLogo from "../images/TCG's/ONE PIECE CARD GAME.png"
+import pokemonLogo from "../images/TCG's/Pokemon_Juego_de_Cartas_Coleccionables.svg.webp"
 import spiderManCard from '../images/images.jpg'
+import riftboundLogo from "../images/TCG's/1600px-Riftbound_logo.png"
 import yamatoCard from '../images/images (1).jpg'
+import warhammerLogo from "../images/TCG's/Warhammer-logo.png"
 import pikachuCard from '../images/hires.png'
 
 const inventoryPageSize = 12
@@ -26,6 +33,61 @@ const communityImages = Object.entries(
   }))
 
 const categories = ['Singles', 'Sellado', 'Commander', 'Accesorios']
+const weeklySchedule = [
+  {
+    day: 'Lunes',
+    abbreviation: 'LUN',
+    events: [{
+      game: 'Gundam Card Game',
+      logo: gundamLogo,
+      logoType: 'gundam',
+      time: '7:30 PM',
+    }],
+  },
+  {
+    day: 'Martes',
+    abbreviation: 'MAR',
+    events: [
+      { game: 'One Piece Card Game', logo: onePieceLogo, logoType: 'one-piece', time: '7:00 PM' },
+      { game: 'Pokémon TCG', logo: pokemonLogo, logoType: 'pokemon', time: '7:00 PM' },
+    ],
+  },
+  {
+    day: 'Miércoles',
+    abbreviation: 'MIÉ',
+    events: [
+      { game: 'One Piece Card Game', logo: onePieceLogo, logoType: 'one-piece', time: '7:30 PM' },
+      { game: 'Warhammer 40,000', logo: warhammerLogo, logoType: 'warhammer', time: 'Todo el día' },
+    ],
+  },
+  {
+    day: 'Jueves',
+    abbreviation: 'JUE',
+    events: [
+      { game: 'Magic: The Gathering', logo: magicLogo, logoType: 'magic', time: '6:00–10:00 PM' },
+      { game: 'Riftbound', logo: riftboundLogo, time: '7:00 PM' },
+      { game: 'Gundam Card Game', logo: gundamLogo, logoType: 'gundam', time: '7:30 PM' },
+    ],
+  },
+  {
+    day: 'Viernes',
+    abbreviation: 'VIE',
+    events: [
+      { game: 'Magic: The Gathering', logo: magicLogo, logoType: 'magic', time: '6:00 PM–12:00 AM' },
+      { game: 'Riftbound', logo: riftboundLogo, time: '7:30 PM' },
+    ],
+  },
+  {
+    day: 'Sábado',
+    abbreviation: 'SÁB',
+    events: [
+      { game: 'One Piece Card Game', logo: onePieceLogo, logoType: 'one-piece', time: '6:00 PM' },
+      { game: 'Pokémon TCG', logo: pokemonLogo, logoType: 'pokemon', time: '7:00 PM' },
+      { game: 'Warhammer 40,000', logo: warhammerLogo, logoType: 'warhammer', time: 'Todo el día' },
+      { game: 'Magic: The Gathering', logo: magicLogo, logoType: 'magic', time: 'Todo el día' },
+    ],
+  },
+]
 const heroCards = [
   { id: 'spider-man', name: 'Spider-Man', image: spiderManCard },
   { id: 'yamato', name: 'Yamato', image: yamatoCard },
@@ -356,7 +418,7 @@ function Dashboard({
           <a className="nav-active" href="#inicio">Inicio</a>
           <a href="#productos" onClick={() => selectProductType('cards')}>Singles</a>
           <a href="#productos" onClick={() => selectProductType('sealed')}>Producto sellado</a>
-          <a href="#colecciones">Colecciones</a>
+          <a href="#horarios">Horarios</a>
           <a href="#comunidad">Comunidad</a>
         </nav>
         <div className="header-actions">
@@ -450,7 +512,7 @@ function Dashboard({
               <a className="button button-gold" href="#productos">
                 Explorar colección <Icon name="arrow" size={17} />
               </a>
-              <a className="button button-quiet" href="#colecciones">Ver novedades</a>
+
             </div>
             <div className="hero-proof">
               <div aria-hidden="true" className="proof-avatars">
@@ -673,6 +735,45 @@ function Dashboard({
               )}
             </div>
           )}
+        </section>
+
+        <section className="schedule-section" id="horarios" aria-labelledby="schedule-title">
+          <header className="schedule-heading">
+            <span className="section-kicker">ENCUENTRA TU MESA</span>
+            <h2 id="schedule-title">Horarios de juego</h2>
+            <p>Una semana llena de partidas, comunidad y nuevos retos.</p>
+          </header>
+          <div className="schedule-list">
+            {weeklySchedule.map(({ day, abbreviation, events }) => (
+              <article className="schedule-day" key={day}>
+                <h3>
+                  <span className="schedule-day-abbreviation">{abbreviation}</span>
+                  <span className="schedule-day-name">{day}</span>
+                </h3>
+                <ul className="schedule-events">
+                  {events.map(({ game, logo: gameLogo, logoType, time }) => (
+                    <li
+                      className={`schedule-event${
+                        logoType === 'one-piece' ||
+                        logoType === 'pokemon' ||
+                        logoType === 'gundam'
+                          ? ' schedule-event-spaced'
+                          : ''
+                      }`}
+                      key={`${game}-${time}`}
+                    >
+                      <img
+                        alt={game}
+                        className={`schedule-logo${logoType ? ` schedule-logo-${logoType}` : ''}`}
+                        src={gameLogo}
+                      />
+                      <span className="schedule-time">{time}</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </div>
         </section>
 
         <section className="community-banner" id="comunidad">
