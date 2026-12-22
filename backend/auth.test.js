@@ -39,6 +39,28 @@ test('admin middleware allows an administrator and attaches the session user', a
   assert.deepEqual(request.authUser, user)
 })
 
+test('production session cookies are secure and same-site', () => {
+  const originalNodeEnv = process.env.NODE_ENV
+  process.env.NODE_ENV = 'production'
+
+  try {
+    const auth = new Auth({ pool: {} })
+    let cookie
+    auth.setSessionCookie({ setHeader: (_name, value) => { cookie = value } }, 'session-token')
+
+    assert.match(cookie, /HttpOnly/)
+    assert.match(cookie, /SameSite=Lax/)
+    assert.match(cookie, /Secure/)
+    assert.doesNotMatch(cookie, /SameSite=None/)
+  } finally {
+    if (originalNodeEnv === undefined) {
+      delete process.env.NODE_ENV
+    } else {
+      process.env.NODE_ENV = originalNodeEnv
+    }
+  }
+})
+
 test('email registration stores a password hash and accepts it at sign-in', async () => {
   const input = {
     email: 'player@example.com',
