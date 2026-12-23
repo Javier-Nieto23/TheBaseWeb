@@ -382,11 +382,15 @@ app.post('/api/payments/mercadopago/webhook', async (request, response) => {
   }
 })
 
-app.get('/api/cards', async (request, response) => {
+app.get(['/api/cards', '/api/pokemon-cards'], async (request, response) => {
   const page = parsePageParameter(request.query.page, 1, maxPageNumber)
   const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
   const search = request.query.search === undefined ? '' : request.query.search
-  const tcg = request.query.tcg === undefined ? 'magic' : request.query.tcg
+  const tcg = request.path === '/api/pokemon-cards'
+    ? 'pokemon'
+    : request.query.tcg === undefined
+      ? 'magic'
+      : request.query.tcg
 
   if (
     page === null ||
@@ -406,10 +410,26 @@ app.get('/api/cards', async (request, response) => {
   const queryParameters = []
   const searchConditions = buildSearchConditions(
     search,
-    ['name', 'card_name', 'set_name', 'set_code', 'collector_number'],
+    tcg === 'pokemon'
+      ? [
+        'catalog.name',
+        'catalog.card_name',
+        'catalog.set_name',
+        'catalog.set_code',
+        'catalog.collector_number',
+      ]
+      : ['name', 'card_name', 'set_name', 'set_code', 'collector_number'],
     queryParameters,
   )
   const whereClause = searchConditions ? `WHERE ${searchConditions}` : ''
+  const inventorySource = tcg === 'pokemon'
+    ? `
+      FROM public.pokemon_cards AS catalog
+      INNER JOIN public.pokemon_inventory AS inventory
+        ON inventory.tcg = catalog.tcg
+        AND inventory.external_id = catalog.external_id
+    `
+    : `FROM public.${tableName}`
 
   const limitParameter = queryParameters.length + 1
   const offsetParameter = queryParameters.length + 2
@@ -418,42 +438,75 @@ app.get('/api/cards', async (request, response) => {
   try {
     const [countResult, cardsResult] = await Promise.all([
       pool.query(
-        `SELECT COUNT(*)::int AS total FROM public.${tableName} ${whereClause}`,
+        `SELECT COUNT(*)::int AS total ${inventorySource} ${whereClause}`,
         queryParameters,
       ),
       pool.query(
-        `
-          SELECT
-            '${inventoryType}'::text AS inventory_type,
-            id,
-            tcg,
-            external_id,
-            name,
-            card_name,
-            set_code,
-            expansion,
-            set_name,
-            collector_number,
-            series,
-            rarity,
-            mana_cost,
-            type_line,
-            colors,
-            image_url,
-            image_small_url,
-            image_normal_url,
-            image_large_url,
-            market_price,
-            foil_price,
-            foil,
-            quantity,
-            released_at
-          FROM public.${tableName}
-          ${whereClause}
-          ORDER BY updated_at DESC NULLS LAST, id DESC
-          LIMIT $${limitParameter}
-          OFFSET $${offsetParameter}
-        `,
+        tcg === 'pokemon'
+          ? `
+            SELECT
+              'pokemon'::text AS inventory_type,
+              inventory.id,
+              catalog.tcg,
+              catalog.external_id,
+              catalog.name,
+              catalog.card_name,
+              catalog.set_code,
+              catalog.expansion,
+              catalog.set_name,
+              catalog.collector_number,
+              catalog.series,
+              catalog.rarity,
+              catalog.mana_cost,
+              catalog.type_line,
+              catalog.colors,
+              catalog.image_url,
+              catalog.image_small_url,
+              catalog.image_normal_url,
+              catalog.image_large_url,
+              inventory.market_price,
+              inventory.foil_price,
+              inventory.foil,
+              inventory.quantity,
+              catalog.released_at
+            ${inventorySource}
+            ${whereClause}
+            ORDER BY inventory.updated_at DESC NULLS LAST, inventory.id DESC
+            LIMIT $${limitParameter}
+            OFFSET $${offsetParameter}
+          `
+          : `
+            SELECT
+              '${inventoryType}'::text AS inventory_type,
+              id,
+              tcg,
+              external_id,
+              name,
+              card_name,
+              set_code,
+              expansion,
+              set_name,
+              collector_number,
+              series,
+              rarity,
+              mana_cost,
+              type_line,
+              colors,
+              image_url,
+              image_small_url,
+              image_normal_url,
+              image_large_url,
+              market_price,
+              foil_price,
+              foil,
+              quantity,
+              released_at
+            ${inventorySource}
+            ${whereClause}
+            ORDER BY updated_at DESC NULLS LAST, id DESC
+            LIMIT $${limitParameter}
+            OFFSET $${offsetParameter}
+          `,
         [...queryParameters, limit, offset],
       ),
     ])

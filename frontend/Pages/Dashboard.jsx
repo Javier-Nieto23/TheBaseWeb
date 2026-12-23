@@ -107,11 +107,11 @@ async function fetchInventoryPage(search, page, signal, productType, productCate
   if (productType === 'sealed' && productCategory) {
     parameters.set('category', productCategory)
   }
-  if (productType !== 'sealed') {
-    parameters.set('tcg', cardGame)
-  }
-
-  const endpoint = productType === 'sealed' ? '/api/sealed-products' : '/api/cards'
+  const endpoint = productType === 'sealed'
+    ? '/api/sealed-products'
+    : cardGame === 'pokemon'
+      ? '/api/pokemon-cards'
+      : '/api/cards'
   const response = await apiFetch(`${endpoint}?${parameters}`, { signal })
   if (!response.ok) {
     throw new Error(`Product inventory request failed with status ${response.status}.`)
