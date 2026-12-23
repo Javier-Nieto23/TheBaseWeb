@@ -574,7 +574,7 @@ function Dashboard({
                 </div>
               )
             })}
-            <div className="hero-sticker"><span>✦</span><small>EL MULTIVERSO<br />TE ESPERA</small></div>
+
           </div>
 
         </section>
@@ -624,9 +624,7 @@ function Dashboard({
                     : <>Encuentra tu próxima <em>carta</em></>}
               </h2>
             </div>
-            <a className="text-link" href="#productos">
-              Ver toda la colección <Icon name="arrow" size={16} />
-            </a>
+
           </div>
           <div className="filter-row">
             <div aria-label="Tipo de producto" className="filter-tabs" role="group">
@@ -750,10 +748,10 @@ function Dashboard({
                   {events.map(({ game, logo: gameLogo, logoType, time }) => (
                     <li
                       className={`schedule-event${logoType === 'one-piece' ||
-                          logoType === 'pokemon' ||
-                          logoType === 'gundam'
-                          ? ' schedule-event-spaced'
-                          : ''
+                        logoType === 'pokemon' ||
+                        logoType === 'gundam'
+                        ? ' schedule-event-spaced'
+                        : ''
                         }`}
                       key={`${game}-${time}`}
                     >
