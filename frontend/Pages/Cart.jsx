@@ -153,7 +153,11 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                     </div>
                     <div className="cart-item-details">
                       <div className="cart-item-copy">
-                        <p>{setName || item.tcg_name || 'Magic: The Gathering'}</p>
+                        <p>
+                          {item.inventory_type === 'pokemon'
+                            ? 'Pokémon TCG'
+                            : setName || item.tcg_name || 'Magic: The Gathering'}
+                        </p>
                         <h2>{name}</h2>
                         <span>
                           {item.foil ? 'Foil · ' : ''}

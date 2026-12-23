@@ -9,6 +9,8 @@ const sourceUrl = localEnv.DATABASE_URL
 const targetUrl = process.env.RAILWAY_DATABASE_URL?.trim()
 const tables = [
   { name: 'magic_inventory', key: 'id', sequence: true },
+  { name: 'pokemon_cards', key: 'id', sequence: true, optional: true },
+  { name: 'pokemon_inventory', key: 'id', sequence: true, optional: true },
   { name: 'tcg_sealed_catalog', key: 'id', sequence: true, optional: true },
   { name: 'tcg_sealed_inventory', key: 'id', sequence: true, optional: true },
   { name: 'users', key: 'id', sequence: true },

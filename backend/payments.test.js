@@ -12,6 +12,7 @@ function providerResponse(data, status = 200) {
 
 function makePool({
   inventoryRows = [],
+  pokemonInventoryRows = [],
   sealedInventoryRows = [],
   orderRows = [],
   orderItemRows = [],
@@ -22,6 +23,9 @@ function makePool({
       statements.push({ sql, values })
       if (sql.includes('FROM public.tcg_sealed_inventory')) {
         return { rows: sealedInventoryRows, rowCount: sealedInventoryRows.length }
+      }
+      if (sql.includes('FROM public.pokemon_inventory')) {
+        return { rows: pokemonInventoryRows, rowCount: pokemonInventoryRows.length }
       }
       if (sql.includes('FROM public.magic_inventory')) {
         return { rows: inventoryRows, rowCount: inventoryRows.length }
@@ -131,6 +135,58 @@ test('checkout prices string inventory IDs from the database and converts to MXN
   assert.ok(pool.statements.some(({ sql }) => sql.includes('SET preference_id = $1')))
 })
 
+test('checkout reserves Pokémon inventory and records its inventory foreign key', async () => {
+  const pool = makePool({
+    pokemonInventoryRows: [{
+      id: '77',
+      name: 'Charizard',
+      card_name: 'Charizard',
+      market_price: '1.25',
+      foil_price: null,
+      foil: false,
+      quantity: 3,
+    }],
+  })
+  const providerCalls = []
+  const payments = new Payments({
+    pool,
+    accessToken: 'test-access-token',
+    banxicoToken: 'test-banxico-token',
+    fetchImplementation: async (url, options) => {
+      providerCalls.push({ url, options })
+      if (url.includes('banxico.org.mx')) {
+        return providerResponse({
+          bmx: { series: [{ datos: [{ dato: '20', fecha: '17/06/2026' }] }] },
+        })
+      }
+      return providerResponse({
+        id: 'preference-pokemon',
+        sandbox_init_point: 'https://sandbox.mercadopago.com.mx/checkout/pokemon',
+      })
+    },
+  })
+
+  const result = await payments.createCheckout(
+    { id: 7, email: 'player@example.com' },
+    { items: [{ id: '77', type: 'pokemon', quantity: 2 }] },
+  )
+
+  const preference = JSON.parse(providerCalls[1].options.body)
+  const orderItemInsert = pool.statements.find(({ sql }) => (
+    sql.includes('INSERT INTO public.payment_order_items')
+  ))
+  assert.equal(result.totalUsd, '2.50')
+  assert.equal(result.totalMxn, '50.00')
+  assert.equal(preference.items[0].title, 'Charizard')
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('UPDATE public.pokemon_inventory') && sql.includes('quantity = quantity - $1')
+  )))
+  assert.ok(orderItemInsert.sql.includes('pokemon_inventory_id'))
+  assert.equal(orderItemInsert.values[1], null)
+  assert.equal(orderItemInsert.values[2], 77)
+  assert.equal(orderItemInsert.values[4], 'pokemon')
+})
+
 test('checkout uses the foil price and records the inventory foil flag', async () => {
   const pool = makePool({
     inventoryRows: [{
@@ -174,7 +230,7 @@ test('checkout uses the foil price and records the inventory foil flag', async (
   ))
   assert.equal(result.totalUsd, '15.00')
   assert.equal(preference.items[0].unit_price, 300)
-  assert.equal(orderItemInsert.values[8], true)
+  assert.equal(orderItemInsert.values[9], true)
 })
 
 test('checkout charges 10 MXN per unit below 1 USD and converts prices from 1 USD', async () => {
@@ -302,10 +358,11 @@ test('checkout prices sealed inventory in its manually configured MXN price and 
     sql.includes('UPDATE public.tcg_sealed_inventory')
     && sql.includes('quantity = quantity - $1')
   )))
-  assert.equal(orderItemInsert.values[2], 18)
-  assert.equal(orderItemInsert.values[3], 'sealed')
-  assert.equal(orderItemInsert.values[6], null)
-  assert.equal(orderItemInsert.values[7], '1250.00')
+  assert.equal(orderItemInsert.values[2], null)
+  assert.equal(orderItemInsert.values[3], 18)
+  assert.equal(orderItemInsert.values[4], 'sealed')
+  assert.equal(orderItemInsert.values[7], null)
+  assert.equal(orderItemInsert.values[8], '1250.00')
 })
 
 test('expired sealed reservations restore stock to the sealed inventory table', async () => {
@@ -326,6 +383,27 @@ test('expired sealed reservations restore stock to the sealed inventory table', 
     && sql.includes('quantity = quantity + $1')
     && values[0] === 2
     && values[1] === '18'
+  )))
+})
+
+test('expired Pokémon reservations restore stock to the Pokémon inventory table', async () => {
+  const pool = makePool({
+    orderRows: [{ id: 'order-1' }],
+    orderItemRows: [{
+      inventory_type: 'pokemon',
+      pokemon_inventory_id: '77',
+      quantity: 2,
+    }],
+  })
+  const payments = new Payments({ pool })
+
+  await payments.releaseExpiredReservations()
+
+  assert.ok(pool.statements.some(({ sql, values }) => (
+    sql.includes('UPDATE public.pokemon_inventory')
+    && sql.includes('quantity = quantity + $1')
+    && values[0] === 2
+    && values[1] === '77'
   )))
 })
 

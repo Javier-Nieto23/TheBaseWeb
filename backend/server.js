@@ -1,6 +1,7 @@
 import express from 'express'
 import { OAuth2Client } from 'google-auth-library'
 import { Auth, AuthError } from './auth.js'
+import { JustTcgPokemonCatalog } from './justtcg-pokemon-catalog.js'
 import { pool } from './database.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
@@ -20,6 +21,7 @@ const payments = new Payments({ pool })
 const requireAuth = auth.requireAuth()
 const requireAdmin = auth.requireAdmin()
 const tcgCsv = new TcgCsvClient()
+const pokemonCatalog = new JustTcgPokemonCatalog({ pool })
 const defaultPageSize = 12
 const maxPageSize = 48
 const maxPageNumber = 10000
@@ -30,6 +32,14 @@ let tcgCatalogSyncState = {
   groupsProcessed: 0,
   groupsTotal: 0,
   productsProcessed: 0,
+}
+let pokemonCatalogSyncPromise = null
+let pokemonCatalogSyncState = {
+  running: false,
+  status: 'idle',
+  cardsProcessed: 0,
+  pagesProcessed: 0,
+  error: null,
 }
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -234,6 +244,42 @@ function startTcgCatalogSync(force = false) {
   return true
 }
 
+function startPokemonCatalogSync() {
+  if (pokemonCatalogSyncPromise) return false
+
+  pokemonCatalogSyncState = {
+    running: true,
+    status: 'running',
+    cardsProcessed: 0,
+    pagesProcessed: 0,
+    error: null,
+  }
+  const syncPromise = pokemonCatalog.sync()
+    .then((result) => {
+      pokemonCatalogSyncState = {
+        ...pokemonCatalogSyncState,
+        running: false,
+        status: result.status,
+        cardsProcessed: result.cards,
+        pagesProcessed: result.pages,
+      }
+    })
+    .catch((error) => {
+      console.error('JustTCG Pokémon catalog synchronization failed:', error.message)
+      pokemonCatalogSyncState = {
+        ...pokemonCatalogSyncState,
+        running: false,
+        status: 'error',
+        error: error.message,
+      }
+    })
+    .finally(() => {
+      pokemonCatalogSyncPromise = null
+    })
+  pokemonCatalogSyncPromise = syncPromise
+  return true
+}
+
 app.get('/api/health', async (_request, response) => {
   try {
     await pool.query('SELECT 1')
@@ -340,14 +386,23 @@ app.get('/api/cards', async (request, response) => {
   const page = parsePageParameter(request.query.page, 1, maxPageNumber)
   const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
   const search = request.query.search === undefined ? '' : request.query.search
+  const tcg = request.query.tcg === undefined ? 'magic' : request.query.tcg
 
-  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+  if (
+    page === null ||
+    limit === null ||
+    typeof search !== 'string' ||
+    search.length > 100 ||
+    (tcg !== 'magic' && tcg !== 'pokemon')
+  ) {
     response.status(400).json({
-      error: 'Use positive page and limit values and a search of at most 100 characters.',
+      error: 'Use a valid TCG, positive page and limit values, and a search of at most 100 characters.',
     })
     return
   }
 
+  const tableName = tcg === 'pokemon' ? 'pokemon_inventory' : 'magic_inventory'
+  const inventoryType = tcg === 'pokemon' ? 'pokemon' : 'card'
   const queryParameters = []
   const searchConditions = buildSearchConditions(
     search,
@@ -363,12 +418,13 @@ app.get('/api/cards', async (request, response) => {
   try {
     const [countResult, cardsResult] = await Promise.all([
       pool.query(
-        `SELECT COUNT(*)::int AS total FROM public.magic_inventory ${whereClause}`,
+        `SELECT COUNT(*)::int AS total FROM public.${tableName} ${whereClause}`,
         queryParameters,
       ),
       pool.query(
         `
           SELECT
+            '${inventoryType}'::text AS inventory_type,
             id,
             tcg,
             external_id,
@@ -392,7 +448,7 @@ app.get('/api/cards', async (request, response) => {
             foil,
             quantity,
             released_at
-          FROM public.magic_inventory
+          FROM public.${tableName}
           ${whereClause}
           ORDER BY updated_at DESC NULLS LAST, id DESC
           LIMIT $${limitParameter}
@@ -432,6 +488,161 @@ app.get('/api/cards', async (request, response) => {
   } catch (error) {
     console.error('Card inventory query failed:', error.message)
     response.status(500).json({ error: 'Unable to load card inventory.' })
+  }
+})
+
+app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request, response) => {
+  try {
+    const result = await pool.query(
+      `
+        SELECT last_synced_at, card_count, page_count
+        FROM public.pokemon_catalog_sync
+        WHERE name = 'justtcg-pokemon'
+      `,
+    )
+    const lastSync = result.rows[0]
+    response.json({
+      sync: {
+        ...pokemonCatalogSyncState,
+        configured: pokemonCatalog.isConfigured,
+        lastSyncedAt: lastSync?.last_synced_at || null,
+        lastCardCount: lastSync?.card_count || 0,
+        lastPageCount: lastSync?.page_count || 0,
+      },
+    })
+  } catch (error) {
+    console.error('Pokémon catalog sync status query failed:', error.message)
+    response.status(500).json({ error: 'No se pudo consultar el estado del catálogo Pokémon.' })
+  }
+})
+
+app.post('/api/admin/pokemon/catalog/sync', requireAdmin, (_request, response) => {
+  if (!pokemonCatalog.isConfigured) {
+    response.status(503).json({
+      error: 'Configura JUSTTCG_API_KEY en el backend antes de sincronizar.',
+    })
+    return
+  }
+  if (!startPokemonCatalogSync()) {
+    response.status(409).json({ error: 'Ya hay una sincronización Pokémon en curso.' })
+    return
+  }
+  response.status(202).json({ sync: pokemonCatalogSyncState })
+})
+
+app.get('/api/admin/pokemon/catalog', requireAdmin, async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+
+  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({ error: 'Usa una página y límite válidos y una búsqueda de hasta 100 caracteres.' })
+    return
+  }
+
+  const searchPattern = search.trim() ? `%${search.trim()}%` : null
+  const offset = (page - 1) * limit
+  try {
+    const [countResult, cardsResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT COUNT(*)::int AS total
+          FROM public.pokemon_cards AS card
+          WHERE $1::text IS NULL OR card.name ILIKE $1 OR card.set_name ILIKE $1
+        `,
+        [searchPattern],
+      ),
+      pool.query(
+        `
+          SELECT
+            card.external_id,
+            card.name,
+            card.set_name,
+            card.collector_number,
+            card.rarity,
+            card.image_large_url,
+            card.image_normal_url,
+            inventory.id AS inventory_id,
+            COALESCE(inventory.market_price, card.market_price) AS market_price,
+            inventory.quantity
+          FROM public.pokemon_cards AS card
+          LEFT JOIN public.pokemon_inventory AS inventory
+            ON inventory.tcg = card.tcg AND inventory.external_id = card.external_id
+          WHERE $1::text IS NULL OR card.name ILIKE $1 OR card.set_name ILIKE $1
+          ORDER BY card.name, card.set_name, card.collector_number
+          LIMIT $2 OFFSET $3
+        `,
+        [searchPattern, limit, offset],
+      ),
+    ])
+    response.json({
+      items: cardsResult.rows,
+      page,
+      limit,
+      total: countResult.rows[0].total,
+    })
+  } catch (error) {
+    console.error('Pokémon catalog query failed:', error.message)
+    response.status(500).json({ error: 'No se pudo cargar el catálogo Pokémon.' })
+  }
+})
+
+app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response) => {
+  const externalId = typeof request.body?.externalId === 'string'
+    ? request.body.externalId.trim()
+    : ''
+  const priceUsd = Number(request.body?.priceUsd)
+  const quantity = request.body?.quantity
+  if (
+    !externalId ||
+    externalId.length > 100 ||
+    !Number.isFinite(priceUsd) ||
+    priceUsd <= 0 ||
+    priceUsd > 100000000 ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > 1000000
+  ) {
+    response.status(400).json({
+      error: 'El precio debe ser mayor a $0 USD y la cantidad un entero entre 0 y 1,000,000.',
+    })
+    return
+  }
+
+  try {
+    const result = await pool.query(
+      `
+        INSERT INTO public.pokemon_inventory (
+          tcg, external_id, name, card_name, set_code, expansion, set_name,
+          collector_number, series, rarity, mana_cost, type_line, oracle_text,
+          power, toughness, colors, color_identity, keywords, image_url,
+          image_small_url, image_normal_url, image_large_url, scryfall_uri,
+          released_at, market_price, foil_price, card_data, quantity
+        )
+        SELECT
+          tcg, external_id, name, card_name, set_code, expansion, set_name,
+          collector_number, series, rarity, mana_cost, type_line, oracle_text,
+          power, toughness, colors, color_identity, keywords, image_url,
+          image_small_url, image_normal_url, image_large_url, scryfall_uri,
+          released_at, $2, foil_price, card_data, $3
+        FROM public.pokemon_cards
+        WHERE external_id = $1
+        ON CONFLICT (tcg, external_id) DO UPDATE
+        SET market_price = EXCLUDED.market_price,
+          quantity = EXCLUDED.quantity,
+          updated_at = CURRENT_TIMESTAMP
+        RETURNING id, external_id, market_price, quantity
+      `,
+      [externalId, priceUsd.toFixed(2), quantity],
+    )
+    if (!result.rows[0]) {
+      response.status(404).json({ error: 'No se encontró la carta Pokémon en el catálogo sincronizado.' })
+      return
+    }
+    response.status(201).json({ item: result.rows[0] })
+  } catch (error) {
+    console.error('Pokémon inventory update failed:', error.message)
+    response.status(500).json({ error: 'No se pudo guardar el precio y las existencias Pokémon.' })
   }
 })
 

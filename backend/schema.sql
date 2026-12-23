@@ -79,6 +79,94 @@ CREATE TABLE IF NOT EXISTS public.magic_catalog_sync (
   last_synced_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.pokemon_cards (
+  id BIGSERIAL PRIMARY KEY,
+  tcg VARCHAR(30) NOT NULL,
+  external_id VARCHAR(100) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  card_name VARCHAR(255),
+  set_code VARCHAR(20),
+  expansion VARCHAR(20),
+  set_name VARCHAR(255),
+  collector_number VARCHAR(50),
+  series VARCHAR(50),
+  rarity VARCHAR(50),
+  mana_cost VARCHAR(255),
+  type_line TEXT,
+  oracle_text TEXT,
+  power VARCHAR(20),
+  toughness VARCHAR(20),
+  colors JSONB,
+  color_identity JSONB,
+  keywords JSONB,
+  image_url TEXT,
+  image_small_url TEXT,
+  image_normal_url TEXT,
+  image_large_url TEXT,
+  scryfall_uri TEXT,
+  released_at DATE,
+  market_price DECIMAL(12,2),
+  foil_price DECIMAL(12,2),
+  card_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (tcg, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS pokemon_cards_name_idx
+  ON public.pokemon_cards (name);
+
+CREATE TABLE IF NOT EXISTS public.pokemon_inventory (
+  id BIGSERIAL PRIMARY KEY,
+  tcg VARCHAR(30) NOT NULL,
+  external_id VARCHAR(100) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  card_name VARCHAR(255),
+  set_code VARCHAR(20),
+  expansion VARCHAR(20),
+  set_name VARCHAR(255),
+  collector_number VARCHAR(50),
+  series VARCHAR(50),
+  rarity VARCHAR(50),
+  mana_cost VARCHAR(255),
+  type_line TEXT,
+  oracle_text TEXT,
+  power VARCHAR(20),
+  toughness VARCHAR(20),
+  colors JSONB,
+  color_identity JSONB,
+  keywords JSONB,
+  image_url TEXT,
+  image_small_url TEXT,
+  image_normal_url TEXT,
+  image_large_url TEXT,
+  scryfall_uri TEXT,
+  released_at DATE,
+  market_price DECIMAL(12,2),
+  foil_price DECIMAL(12,2),
+  card_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  quantity INTEGER NOT NULL DEFAULT 0,
+  foil BOOLEAN NOT NULL DEFAULT FALSE,
+  UNIQUE (tcg, external_id),
+  FOREIGN KEY (tcg, external_id)
+    REFERENCES public.pokemon_cards (tcg, external_id) ON DELETE RESTRICT
+);
+
+ALTER TABLE public.pokemon_inventory
+  ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE INDEX IF NOT EXISTS pokemon_inventory_name_idx
+  ON public.pokemon_inventory (name);
+
+CREATE TABLE IF NOT EXISTS public.pokemon_catalog_sync (
+  name VARCHAR(100) PRIMARY KEY,
+  last_synced_at TIMESTAMPTZ NOT NULL,
+  card_count INTEGER NOT NULL DEFAULT 0,
+  page_count INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS public.tcg_sealed_catalog (
   id BIGSERIAL PRIMARY KEY,
   tcg VARCHAR(120) NOT NULL,
@@ -225,49 +313,51 @@ CREATE TABLE IF NOT EXISTS public.payment_order_items (
   id BIGSERIAL PRIMARY KEY,
   order_id UUID NOT NULL REFERENCES public.payment_orders(id) ON DELETE CASCADE,
   inventory_id BIGINT REFERENCES public.magic_inventory(id) ON DELETE RESTRICT,
+  pokemon_inventory_id BIGINT REFERENCES public.pokemon_inventory(id) ON DELETE RESTRICT,
   sealed_inventory_id BIGINT REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
-  inventory_type VARCHAR(16) NOT NULL DEFAULT 'card'
-    CHECK (inventory_type IN ('card', 'sealed')),
+  inventory_type VARCHAR(16) NOT NULL DEFAULT 'card',
   title VARCHAR(255) NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
   unit_price_usd NUMERIC(12, 2),
   unit_price_mxn NUMERIC(12, 2) NOT NULL,
-  foil BOOLEAN NOT NULL DEFAULT FALSE,
-  CONSTRAINT payment_order_items_inventory_check CHECK (
-    (inventory_type = 'card' AND inventory_id IS NOT NULL AND sealed_inventory_id IS NULL)
-    OR
-    (inventory_type = 'sealed' AND inventory_id IS NULL AND sealed_inventory_id IS NOT NULL)
-  )
+  foil BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 ALTER TABLE public.payment_order_items
   ALTER COLUMN inventory_id DROP NOT NULL,
   ALTER COLUMN unit_price_usd DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS pokemon_inventory_id BIGINT
+    REFERENCES public.pokemon_inventory(id) ON DELETE RESTRICT,
   ADD COLUMN IF NOT EXISTS sealed_inventory_id BIGINT
     REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
-  ADD COLUMN IF NOT EXISTS inventory_type VARCHAR(16) NOT NULL DEFAULT 'card'
-    CHECK (inventory_type IN ('card', 'sealed'));
+  ADD COLUMN IF NOT EXISTS inventory_type VARCHAR(16) NOT NULL DEFAULT 'card';
 
 ALTER TABLE public.payment_order_items
   ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_constraint
-    WHERE conname = 'payment_order_items_inventory_check'
-      AND conrelid = 'public.payment_order_items'::regclass
-  ) THEN
-    ALTER TABLE public.payment_order_items
-      ADD CONSTRAINT payment_order_items_inventory_check CHECK (
-        (inventory_type = 'card' AND inventory_id IS NOT NULL AND sealed_inventory_id IS NULL)
-        OR
-        (inventory_type = 'sealed' AND inventory_id IS NULL AND sealed_inventory_id IS NOT NULL)
-      );
-  END IF;
-END
-$$;
+ALTER TABLE public.payment_order_items
+  DROP CONSTRAINT IF EXISTS payment_order_items_inventory_type_check,
+  DROP CONSTRAINT IF EXISTS payment_order_items_inventory_check;
+
+ALTER TABLE public.payment_order_items
+  ADD CONSTRAINT payment_order_items_inventory_type_check
+    CHECK (inventory_type IN ('card', 'pokemon', 'sealed')),
+  ADD CONSTRAINT payment_order_items_inventory_check CHECK (
+    (inventory_type = 'card'
+      AND inventory_id IS NOT NULL
+      AND pokemon_inventory_id IS NULL
+      AND sealed_inventory_id IS NULL)
+    OR
+    (inventory_type = 'pokemon'
+      AND inventory_id IS NULL
+      AND pokemon_inventory_id IS NOT NULL
+      AND sealed_inventory_id IS NULL)
+    OR
+    (inventory_type = 'sealed'
+      AND inventory_id IS NULL
+      AND pokemon_inventory_id IS NULL
+      AND sealed_inventory_id IS NOT NULL)
+  );
 
 CREATE INDEX IF NOT EXISTS payment_order_items_order_idx
   ON public.payment_order_items (order_id);
@@ -275,3 +365,7 @@ CREATE INDEX IF NOT EXISTS payment_order_items_order_idx
 CREATE INDEX IF NOT EXISTS payment_order_items_sealed_inventory_idx
   ON public.payment_order_items (sealed_inventory_id)
   WHERE sealed_inventory_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS payment_order_items_pokemon_inventory_idx
+  ON public.payment_order_items (pokemon_inventory_id)
+  WHERE pokemon_inventory_id IS NOT NULL;

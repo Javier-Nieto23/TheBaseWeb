@@ -95,7 +95,7 @@ const heroCards = [
   { id: 'pikachu', name: 'Pikachu', image: pikachuCard },
 ]
 
-async function fetchInventoryPage(search, page, signal, productType, productCategory) {
+async function fetchInventoryPage(search, page, signal, productType, productCategory, cardGame) {
   const parameters = new URLSearchParams({
     page: String(page),
     limit: String(inventoryPageSize),
@@ -106,6 +106,9 @@ async function fetchInventoryPage(search, page, signal, productType, productCate
   }
   if (productType === 'sealed' && productCategory) {
     parameters.set('category', productCategory)
+  }
+  if (productType !== 'sealed') {
+    parameters.set('tcg', cardGame)
   }
 
   const endpoint = productType === 'sealed' ? '/api/sealed-products' : '/api/cards'
@@ -260,8 +263,10 @@ function Dashboard({
 }) {
   const [query, setQuery] = useState('')
   const [productType, setProductType] = useState('cards')
+  const [cardGame, setCardGame] = useState('magic')
   const [productCategory, setProductCategory] = useState('')
   const [frontCardIndex, setFrontCardIndex] = useState(1)
+  const [isSinglesMenuDismissed, setIsSinglesMenuDismissed] = useState(false)
   const [notice, setNotice] = useState('')
   const [inventoryCards, setInventoryCards] = useState([])
   const [inventoryTotal, setInventoryTotal] = useState(0)
@@ -303,6 +308,7 @@ function Dashboard({
           controller.signal,
           activeProductType,
           activeProductCategory,
+          cardGame,
         )
         setInventoryCards(data.items)
         setInventoryTotal(data.total)
@@ -328,6 +334,7 @@ function Dashboard({
     activeProductCategory,
     activeProductType,
     productCategory,
+    cardGame,
     productType,
     query,
     reloadInventory,
@@ -355,6 +362,18 @@ function Dashboard({
     setInventoryError('')
   }
 
+  function selectCardGame(nextCardGame) {
+    if (cardGame === nextCardGame) return
+    loadMoreController.current?.abort()
+    setCardGame(nextCardGame)
+    setInventoryPage(1)
+    setInventoryLoading(true)
+    setInventoryCards([])
+    setInventoryTotal(0)
+    setLoadingMore(false)
+    setInventoryError('')
+  }
+
   async function loadMoreCards() {
     const controller = new AbortController()
     const nextPage = inventoryPage + 1
@@ -370,6 +389,7 @@ function Dashboard({
         controller.signal,
         activeProductType,
         activeProductCategory,
+        cardGame,
       )
       setInventoryCards((currentCards) => [...currentCards, ...data.items])
       setInventoryPage(data.page)
@@ -412,7 +432,47 @@ function Dashboard({
         </a>
         <nav className="main-nav" aria-label="Navegación principal">
           <a className="nav-active" href="#inicio">Inicio</a>
-          <a href="#productos" onClick={() => selectProductType('cards')}>Singles</a>
+          <div
+            className={`nav-dropdown${isSinglesMenuDismissed ? ' is-dismissed' : ''}`}
+            onMouseLeave={() => setIsSinglesMenuDismissed(false)}
+            onFocus={() => setIsSinglesMenuDismissed(false)}
+          >
+            <a
+              href="#productos"
+              onClick={() => {
+                setIsSinglesMenuDismissed(true)
+                selectProductType('cards')
+              }}
+            >
+              Singles
+            </a>
+            <div className="nav-dropdown-menu" aria-label="Elegir juego de Singles">
+              <button
+                aria-pressed={cardGame === 'magic'}
+                onClick={() => {
+                  setIsSinglesMenuDismissed(true)
+                  selectProductType('cards')
+                  selectCardGame('magic')
+                  document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+                type="button"
+              >
+                Magic: The Gathering
+              </button>
+              <button
+                aria-pressed={cardGame === 'pokemon'}
+                onClick={() => {
+                  setIsSinglesMenuDismissed(true)
+                  selectProductType('cards')
+                  selectCardGame('pokemon')
+                  document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+                type="button"
+              >
+                Pokémon
+              </button>
+            </div>
+          </div>
           <a href="#productos" onClick={() => selectProductType('sealed')}>Producto sellado</a>
           <a href="#horarios">Horarios</a>
           <a href="#comunidad">Comunidad</a>
@@ -553,7 +613,6 @@ function Dashboard({
           >
             <div className="orbit orbit-one" />
             <div className="orbit orbit-two" />
-            <div className="floating-card card-back"><span>✦</span></div>
             {heroCards.map((card, index) => {
               const leftCardIndex = (frontCardIndex + heroCards.length - 1) % heroCards.length
               const position = index === frontCardIndex
@@ -614,7 +673,9 @@ function Dashboard({
                   ? 'DECKS COMMANDER'
                   : activeProductType === 'sealed'
                     ? 'PRODUCTOS SELLADOS'
-                    : 'CARTAS EN INVENTARIO'}
+                    : cardGame === 'pokemon'
+                      ? 'POKÉMON SINGLES'
+                      : 'CARTAS EN INVENTARIO'}
               </span>
               <h2>
                 {activeProductCategory === 'commander'
@@ -645,6 +706,19 @@ function Dashboard({
                 Sellado
               </button>
             </div>
+            {activeProductType !== 'sealed' && (
+              <label className="singles-game-select">
+                <span>Singles de</span>
+                <select
+                  aria-label="Selecciona el TCG de Singles"
+                  onChange={(event) => selectCardGame(event.target.value)}
+                  value={cardGame}
+                >
+                  <option value="magic">Magic: The Gathering</option>
+                  <option value="pokemon">Pokémon</option>
+                </select>
+              </label>
+            )}
             <span aria-live="polite" className="result-count">
               {inventoryLoading
                 ? 'Cargando productos...'
@@ -720,7 +794,9 @@ function Dashboard({
                     ? 'Aún no hay decks Commander disponibles.'
                     : activeProductType === 'sealed'
                       ? 'Aún no hay productos sellados disponibles.'
-                      : 'Aún no hay cartas agregadas al inventario.'}
+                      : cardGame === 'pokemon'
+                        ? 'Aún no hay cartas Pokémon disponibles en el inventario.'
+                        : 'Aún no hay cartas agregadas al inventario.'}
               </p>
               {query.trim() && (
                 <button onClick={() => setQuery('')} type="button">

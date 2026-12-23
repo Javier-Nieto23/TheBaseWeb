@@ -66,6 +66,282 @@ function StockControls({ product, onSave, onToggle, busy }) {
   )
 }
 
+function PokemonStockControls({ card, onSave, busy }) {
+  const [priceUsd, setPriceUsd] = useState(card.market_price || '')
+  const [quantity, setQuantity] = useState(card.quantity ?? 0)
+
+  return (
+    <form
+      className="pokemon-stock-form"
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSave(card.external_id, priceUsd, Number(quantity))
+      }}
+    >
+      <label>
+        Precio USD
+        <input
+          min="0.01"
+          onChange={(event) => setPriceUsd(event.target.value)}
+          required
+          step="0.01"
+          type="number"
+          value={priceUsd}
+        />
+      </label>
+      <label>
+        Existencias
+        <input
+          min="0"
+          onChange={(event) => setQuantity(event.target.value)}
+          required
+          step="1"
+          type="number"
+          value={quantity}
+        />
+      </label>
+      <button disabled={busy} type="submit">
+        {card.inventory_id ? 'Guardar stock' : 'Agregar al inventario'}
+      </button>
+    </form>
+  )
+}
+
+function PokemonCatalogPanel() {
+  const pageSize = 12
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
+  const [catalog, setCatalog] = useState([])
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [sync, setSync] = useState({ status: 'checking', running: false })
+
+  async function loadCatalog(searchTerm = appliedSearch, pageNumber = page) {
+    const parameters = new URLSearchParams({
+      page: String(pageNumber),
+      limit: String(pageSize),
+    })
+    if (searchTerm.trim()) parameters.set('search', searchTerm.trim())
+    const data = await fetchJson(`/api/admin/pokemon/catalog?${parameters}`)
+    setCatalog(data.items)
+    setTotal(data.total)
+    setPage(data.page)
+  }
+
+  useEffect(() => {
+    let active = true
+    async function loadInitialData() {
+      try {
+        const [statusResult, catalogResult] = await Promise.all([
+          fetchJson('/api/admin/pokemon/catalog/sync-status'),
+          fetchJson(`/api/admin/pokemon/catalog?limit=${pageSize}`),
+        ])
+        if (!active) return
+        setSync(statusResult.sync)
+        setCatalog(catalogResult.items)
+        setTotal(catalogResult.total)
+        setError('')
+      } catch (requestError) {
+        if (active) setError(requestError.message)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    loadInitialData()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!sync.running) return undefined
+
+    let active = true
+    let timeout
+    async function refreshStatus() {
+      try {
+        const data = await fetchJson('/api/admin/pokemon/catalog/sync-status')
+        if (!active) return
+        setSync(data.sync)
+        if (!data.sync.running && data.sync.status === 'updated') {
+          await loadCatalog('', 1)
+          setAppliedSearch('')
+          setSearch('')
+        }
+      } catch (requestError) {
+        if (active) setError(requestError.message)
+      }
+      if (active && sync.running) timeout = window.setTimeout(refreshStatus, 2500)
+    }
+
+    timeout = window.setTimeout(refreshStatus, 1500)
+    return () => {
+      active = false
+      window.clearTimeout(timeout)
+    }
+  }, [sync.running])
+
+  async function searchCatalog(event) {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(search, 1)
+      setAppliedSearch(search)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function changePage(nextPage) {
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(appliedSearch, nextPage)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function saveInventory(externalId, priceUsd, quantity) {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await fetchJson('/api/admin/pokemon/inventory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ externalId, priceUsd: Number(priceUsd), quantity }),
+      })
+      await loadCatalog()
+      setNotice('Precio en USD y existencias Pokémon guardados.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function synchronizeCatalog() {
+    setError('')
+    setNotice('')
+    try {
+      const data = await fetchJson('/api/admin/pokemon/catalog/sync', { method: 'POST' })
+      setSync(data.sync)
+      setNotice('Sincronización Pokémon iniciada. Cada página consultada cuenta como una solicitud de JustTCG.')
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  return (
+    <section className="tcg-admin-panel pokemon-catalog-panel">
+      <div className="tcg-admin-panel-heading">
+        <p>SINGLES · POKÉMON</p>
+        <h2>Catálogo de cartas Pokémon</h2>
+        <span>
+          La sincronización es manual y consume solicitudes de JustTCG. Sus precios de variantes Near Mint se usan como referencia; define el precio USD y las existencias para publicar cada carta.
+          {sync.lastSyncedAt
+            ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} cartas).`
+            : ' El catálogo aún no se ha sincronizado.'}
+        </span>
+      </div>
+      {!sync.configured && (
+        <p className="pokemon-catalog-warning" role="status">
+          Añade JUSTTCG_API_KEY a las variables de entorno del backend para sincronizar.
+        </p>
+      )}
+      {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
+      {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
+      {sync.status === 'error' && (
+        <p className="tcg-sync-error" role="alert">
+          La última sincronización falló: {sync.error || 'revisa los registros del backend.'}
+        </p>
+      )}
+      <div className="pokemon-catalog-actions">
+        <button
+          className="tcg-sync-button"
+          disabled={!sync.configured || sync.running}
+          onClick={synchronizeCatalog}
+          type="button"
+        >
+          {sync.running ? `Sincronizando ${sync.cardsProcessed || 0} cartas...` : 'Sincronizar Pokémon ahora'}
+        </button>
+        <form className="pokemon-catalog-search" onSubmit={searchCatalog}>
+          <input
+            aria-label="Buscar carta Pokémon"
+            maxLength={100}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Buscar carta o expansión"
+            value={search}
+          />
+          <button disabled={loading} type="submit">Buscar</button>
+        </form>
+      </div>
+      <p className="pokemon-catalog-count">
+        {loading ? 'Cargando catálogo...' : `${total} cartas de referencia`}
+      </p>
+      {loading ? (
+        <p className="tcg-admin-empty" role="status">Cargando cartas Pokémon...</p>
+      ) : catalog.length === 0 ? (
+        <p className="tcg-admin-empty">
+          {sync.configured
+            ? 'No se encontraron cartas; sincroniza el catálogo o prueba otra búsqueda.'
+            : 'El catálogo aparecerá aquí después de configurar JustTCG y sincronizarlo.'}
+        </p>
+      ) : (
+        <>
+          <div className="pokemon-catalog-list">
+            {catalog.map((card) => (
+              <article className="pokemon-catalog-item" key={card.external_id}>
+                <div className="tcg-admin-product-image">
+                  {card.image_normal_url || card.image_large_url
+                    ? <img alt="" loading="lazy" src={card.image_normal_url || card.image_large_url} />
+                    : <span>Sin imagen</span>}
+                </div>
+                <div className="tcg-admin-product-details">
+                  <p>{card.set_name || 'Pokémon TCG'} · {card.rarity || 'Rareza sin dato'}</p>
+                  <h3>{card.name}</h3>
+                  <span>
+                    {card.collector_number || card.external_id}
+                    {card.market_price ? ` · Precio actual: $${Number(card.market_price).toFixed(2)} USD` : ''}
+                    {card.inventory_id ? ` · En inventario: ${card.quantity}` : ' · Aún no agregada al inventario'}
+                  </span>
+                </div>
+                <PokemonStockControls card={card} busy={saving} onSave={saveInventory} />
+              </article>
+            ))}
+          </div>
+          {total > pageSize && (
+            <div className="pokemon-catalog-pagination">
+              <button disabled={loading || page <= 1} onClick={() => changePage(page - 1)} type="button">
+                Anterior
+              </button>
+              <span>Página {page} de {Math.ceil(total / pageSize)}</span>
+              <button
+                disabled={loading || page >= Math.ceil(total / pageSize)}
+                onClick={() => changePage(page + 1)}
+                type="button"
+              >
+                Siguiente
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 function TcgAdmin({ onBack }) {
   const [categories, setCategories] = useState([])
   const [catalog, setCatalog] = useState([])
@@ -272,9 +548,9 @@ function TcgAdmin({ onBack }) {
           ← Volver a la tienda
         </button>
         <p>THE BASE · ADMINISTRACIÓN</p>
-        <h1>Catálogo de producto sellado</h1>
+        <h1>Administración de inventario TCG</h1>
         <span>
-          TCGCSV precarga los productos sellados de Magic y sus imágenes. El precio de mercado es solo una referencia; el precio MXN de venta se define en el inventario.
+          Administra las cartas Pokémon sincronizadas desde JustTCG y el catálogo de productos sellados de Magic.
         </span>
       </header>
 
@@ -285,6 +561,8 @@ function TcgAdmin({ onBack }) {
       )}
       {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
       {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
+
+      <PokemonCatalogPanel />
 
       <section className="tcg-admin-panel">
         <div className="tcg-admin-panel-heading">

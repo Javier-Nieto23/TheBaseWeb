@@ -171,6 +171,94 @@ input:focus-visible {
   background: var(--gold);
 }
 
+.nav-dropdown {
+  position: relative;
+}
+
+.nav-dropdown-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% - 1px);
+  left: -14px;
+  display: grid;
+  min-width: 205px;
+  padding: 13px 0 8px 12px;
+  transform: translateY(5px);
+  border-left: 1px solid rgba(215, 183, 101, .42);
+  background: linear-gradient(180deg, rgba(18, 18, 18, .94), rgba(18, 18, 18, .78) 72%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity .18s ease, transform .18s ease, visibility .18s ease;
+}
+
+.nav-dropdown-menu::before {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  width: 34px;
+  height: 1px;
+  background: var(--gold);
+  content: '';
+}
+
+.nav-dropdown:hover .nav-dropdown-menu,
+.nav-dropdown:focus-within .nav-dropdown-menu {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.nav-dropdown.is-dismissed .nav-dropdown-menu {
+  transform: translateY(5px);
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.nav-dropdown-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px 7px 0;
+  border: 0;
+  color: #aaa79e;
+  background: transparent;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: .02em;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .18s ease, transform .18s ease;
+}
+
+.nav-dropdown-menu button::before {
+  width: 4px;
+  height: 4px;
+  flex: 0 0 4px;
+  border-radius: 50%;
+  background: var(--gold);
+  content: '';
+  opacity: 0;
+}
+
+.nav-dropdown-menu button:hover,
+.nav-dropdown-menu button[aria-pressed='true'] {
+  color: var(--gold-light);
+  transform: translateX(2px);
+}
+
+.nav-dropdown-menu button[aria-pressed='true']::before {
+  opacity: 1;
+}
+
+.nav-dropdown-menu button:focus-visible {
+  color: var(--gold-light);
+  outline: 0;
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -558,34 +646,6 @@ h2 em,
   animation: card-turn-front 1.5s cubic-bezier(.22, .68, .2, 1) .55s both;
 }
 
-.card-back {
-  width: 146px;
-  height: 225px;
-  left: 120px;
-  top: 104px;
-  border: 1px solid #aa8740;
-  border-radius: 8px;
-  transform: rotate(-5deg);
-  background: repeating-linear-gradient(45deg, #24231b, #24231b 5px, #2c2a20 5px, #2c2a20 7px);
-}
-
-.card-back::before {
-  position: absolute;
-  inset: 8px;
-  content: '';
-  border: 1px solid #96783c;
-  border-radius: 5px;
-}
-
-.card-back span {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: #c2a351;
-  font-size: 55px;
-}
-
 .hero-sticker {
   position: absolute;
   right: -17px;
@@ -841,10 +901,51 @@ h2 em,
   background: var(--gold);
 }
 
+.singles-game-select {
+  display: none;
+  align-items: center;
+  gap: 9px;
+  padding-bottom: 11px;
+  color: #77766f;
+  font-size: 9px;
+  letter-spacing: .04em;
+}
+
+.singles-game-select select {
+  min-width: 170px;
+  padding: 8px 30px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--gold-light);
+  background-color: #171714;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.singles-game-select select:focus {
+  outline: 1px solid var(--gold);
+  border-color: var(--gold);
+}
+
 .result-count {
   padding-bottom: 13px;
   color: #77766f;
   font-size: 9px;
+}
+
+/*
+ * The secondary selector remains in the product filters on touch-sized layouts,
+ * where the horizontally scrollable navigation cannot host an unclipped popover.
+ */
+@media (max-width: 860px) {
+  .nav-dropdown-menu {
+    display: none !important;
+  }
+
+  .singles-game-select {
+    display: flex;
+  }
 }
 
 .product-grid {
@@ -2083,6 +2184,9 @@ h2 em,
 
   .filter-row {
     margin-top: 22px;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px 15px;
   }
 
   .filter-tabs {
@@ -2093,6 +2197,20 @@ h2 em,
   .filter-tabs button {
     flex: 0 0 auto;
     font-size: 9px;
+  }
+
+  .singles-game-select {
+    width: 100%;
+    padding-bottom: 5px;
+  }
+
+  .singles-game-select select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .result-count {
+    margin-left: auto;
   }
 
   .product-grid {
@@ -2386,19 +2504,6 @@ h2 em,
 .hero-card-motion {
   border-color: #f20d18;
   background: #202020;
-}
-
-.card-back {
-  border-color: #f20d18;
-  background: repeating-linear-gradient(45deg, #202020, #202020 5px, #2d2d2d 5px, #2d2d2d 7px);
-}
-
-.card-back::before {
-  border-color: #d5d5d5;
-}
-
-.card-back span {
-  color: #fff;
 }
 
 .hero-sticker {
