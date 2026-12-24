@@ -249,7 +249,7 @@ function PokemonCatalogPanel() {
         <p>SINGLES · POKÉMON</p>
         <h2>Catálogo de cartas Pokémon</h2>
         <span>
-          La sincronización es manual y consume solicitudes de JustTCG. Sus precios de variantes Near Mint se usan como referencia; define el precio USD y las existencias para publicar cada carta.
+          El backend sincroniza automáticamente cada 24 horas y puedes forzar una actualización aquí. Cada página consume una solicitud de JustTCG. Sus precios de variantes Near Mint se usan como referencia; define el precio USD y las existencias para publicar cada carta.
           {sync.lastSyncedAt
             ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} cartas).`
             : ' El catálogo aún no se ha sincronizado.'}

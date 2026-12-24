@@ -3,12 +3,19 @@ import test from 'node:test'
 import { AbstractCardCatalog } from './abstract-card-catalog.js'
 import { JustTcgPokemonCatalog } from './justtcg-pokemon-catalog.js'
 
-function makePool({ locked = true } = {}) {
+function makePool({ locked = true, lastSyncedAt = null, lastAttemptAt = null } = {}) {
   const statements = []
   const client = {
     async query(sql, values) {
       statements.push({ sql, values })
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked }] }
+      if (sql.includes('SELECT last_synced_at, last_attempt_at')) {
+        return {
+          rows: lastSyncedAt || lastAttemptAt
+            ? [{ last_synced_at: lastSyncedAt, last_attempt_at: lastAttemptAt }]
+            : [],
+        }
+      }
       return { rows: [], rowCount: 1 }
     },
     release() {},
@@ -183,4 +190,48 @@ test('JustTCG sync skips when another backend instance holds the lock', async ()
 
   assert.deepEqual(await catalog.sync(), { status: 'already-running', cards: 0, pages: 0 })
   assert.equal(fetchCount, 0)
+})
+
+test('scheduled JustTCG sync skips when a recent attempt exists', async () => {
+  const now = Date.now()
+  const pool = makePool({
+    lastAttemptAt: new Date(now - 60 * 60 * 1000).toISOString(),
+  })
+  let fetchCount = 0
+  const catalog = new JustTcgPokemonCatalog({
+    pool,
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async () => {
+      fetchCount += 1
+      throw new Error('JustTCG must not be called.')
+    },
+  })
+
+  assert.deepEqual(
+    await catalog.syncIfDue({ now, intervalMs: 24 * 60 * 60 * 1000 }),
+    { status: 'not-due', cards: 0, pages: 0 },
+  )
+  assert.equal(fetchCount, 0)
+})
+
+test('scheduled JustTCG sync records its attempt and imports when due', async () => {
+  const pool = makePool()
+  let fetchCount = 0
+  const catalog = new JustTcgPokemonCatalog({
+    pool,
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async () => {
+      fetchCount += 1
+      return justTcgPage([], 0, 0)
+    },
+  })
+
+  const result = await catalog.syncIfDue()
+
+  assert.deepEqual(result, { status: 'updated', cards: 0, pages: 1 })
+  assert.equal(fetchCount, 1)
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('INSERT INTO public.pokemon_catalog_sync')
+      && sql.includes('last_attempt_at')
+  )))
 })

@@ -2,6 +2,8 @@ import { AbstractCardCatalog } from './abstract-card-catalog.js'
 
 const pokemonApiUrl = 'https://api.justtcg.com/v1/cards'
 const catalogLock = '752191024853'
+const scheduleLock = '752191024854'
+const syncIntervalMs = 24 * 60 * 60 * 1000
 const pageSize = 100
 const pageDelayMs = 1250
 const retryLimit = 4
@@ -78,6 +80,63 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
 
   get isConfigured() {
     return Boolean(this.apiKey)
+  }
+
+  async syncIfDue({ now = Date.now(), intervalMs = syncIntervalMs } = {}) {
+    if (!this.isConfigured) {
+      throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
+    }
+
+    const client = await this.pool.connect()
+    let lockAcquired = false
+    try {
+      const lockResult = await client.query(
+        'SELECT pg_try_advisory_lock($1::bigint) AS locked',
+        [scheduleLock],
+      )
+      lockAcquired = lockResult.rows[0]?.locked === true
+      if (!lockAcquired) {
+        return { status: 'already-running', cards: 0, pages: 0 }
+      }
+
+      const syncResult = await client.query(
+        `
+          SELECT last_synced_at, last_attempt_at
+          FROM public.pokemon_catalog_sync
+          WHERE name = 'justtcg-pokemon'
+        `,
+      )
+      const sync = syncResult.rows[0]
+      const lastActivity = Math.max(
+        sync?.last_synced_at ? new Date(sync.last_synced_at).getTime() : 0,
+        sync?.last_attempt_at ? new Date(sync.last_attempt_at).getTime() : 0,
+      )
+      if (lastActivity > 0 && now - lastActivity < intervalMs) {
+        return { status: 'not-due', cards: 0, pages: 0 }
+      }
+
+      await client.query(
+        `
+          INSERT INTO public.pokemon_catalog_sync (
+            name, last_synced_at, last_attempt_at, card_count, page_count
+          )
+          VALUES ('justtcg-pokemon', NULL, CURRENT_TIMESTAMP, 0, 0)
+          ON CONFLICT (name)
+          DO UPDATE SET last_attempt_at = EXCLUDED.last_attempt_at
+        `,
+      )
+
+      return await this.sync()
+    } finally {
+      if (lockAcquired) {
+        try {
+          await client.query('SELECT pg_advisory_unlock($1::bigint)', [scheduleLock])
+        } catch (error) {
+          console.error('JustTCG schedule advisory lock release failed:', error.message)
+        }
+      }
+      client.release()
+    }
   }
 
   async fetchPage(page) {

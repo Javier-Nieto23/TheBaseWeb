@@ -244,7 +244,7 @@ function startTcgCatalogSync(force = false) {
   return true
 }
 
-function startPokemonCatalogSync() {
+function startPokemonCatalogSync({ dueOnly = false } = {}) {
   if (pokemonCatalogSyncPromise) return false
 
   pokemonCatalogSyncState = {
@@ -254,7 +254,7 @@ function startPokemonCatalogSync() {
     pagesProcessed: 0,
     error: null,
   }
-  const syncPromise = pokemonCatalog.sync()
+  const syncPromise = (dueOnly ? pokemonCatalog.syncIfDue() : pokemonCatalog.sync())
     .then((result) => {
       pokemonCatalogSyncState = {
         ...pokemonCatalogSyncState,
@@ -542,7 +542,7 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
   try {
     const result = await pool.query(
       `
-        SELECT last_synced_at, card_count, page_count
+        SELECT last_synced_at, last_attempt_at, card_count, page_count
         FROM public.pokemon_catalog_sync
         WHERE name = 'justtcg-pokemon'
       `,
@@ -553,6 +553,7 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
         ...pokemonCatalogSyncState,
         configured: pokemonCatalog.isConfigured,
         lastSyncedAt: lastSync?.last_synced_at || null,
+        lastAttemptAt: lastSync?.last_attempt_at || null,
         lastCardCount: lastSync?.card_count || 0,
         lastPageCount: lastSync?.page_count || 0,
       },
@@ -1072,10 +1073,24 @@ const tcgCatalogSyncInterval = setInterval(
 tcgCatalogSyncInterval.unref()
 startTcgCatalogSync(false)
 
+function refreshPokemonCatalogIfDue() {
+  if (pokemonCatalog.isConfigured) {
+    startPokemonCatalogSync({ dueOnly: true })
+  }
+}
+
+const pokemonCatalogSyncInterval = setInterval(
+  refreshPokemonCatalogIfDue,
+  60 * 60 * 1000,
+)
+pokemonCatalogSyncInterval.unref()
+refreshPokemonCatalogIfDue()
+
 function shutdown() {
   clearInterval(reservationCleanupInterval)
   clearInterval(magicCatalogSyncInterval)
   clearInterval(tcgCatalogSyncInterval)
+  clearInterval(pokemonCatalogSyncInterval)
   server.close((error) => {
     if (error) {
       console.error('Backend shutdown failed:', error.message)

@@ -305,10 +305,15 @@ CREATE INDEX IF NOT EXISTS pokemon_inventory_name_idx
 
 CREATE TABLE IF NOT EXISTS public.pokemon_catalog_sync (
   name VARCHAR(100) PRIMARY KEY,
-  last_synced_at TIMESTAMPTZ NOT NULL,
+  last_synced_at TIMESTAMPTZ,
+  last_attempt_at TIMESTAMPTZ,
   card_count INTEGER NOT NULL DEFAULT 0,
   page_count INTEGER NOT NULL DEFAULT 0
 );
+
+ALTER TABLE public.pokemon_catalog_sync
+  ALTER COLUMN last_synced_at DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS public.tcg_sealed_catalog (
   id BIGSERIAL PRIMARY KEY,
