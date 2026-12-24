@@ -43,6 +43,10 @@ function normalizeGameName(value) {
     : ''
 }
 
+function normalizeGameId(value) {
+  return normalizeGameName(value).replace(/[^a-z0-9]/g, '')
+}
+
 function normalizePrice(value) {
   if (value === null || value === undefined || value === '') return null
   const price = Number(value)
@@ -364,19 +368,34 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
       throw new Error('JustTCG returned an invalid games response.')
     }
 
-    const pokemonGames = response.data.filter((game) => {
-      const id = normalizeGameName(game?.id)
-      const name = normalizeGameName(game?.name)
-      return id === 'pokemon'
-        || id.startsWith('pokemon ')
-        || name === 'pokemon'
-        || name.startsWith('pokemon ')
-    })
-    if (pokemonGames.length !== 1 || !asText(pokemonGames[0]?.id)) {
-      throw new Error('JustTCG did not return exactly one Pokémon game in /v1/games.')
+    const exactId = response.data.filter((game) => normalizeGameId(game?.id) === 'pokemon')
+    const exactName = response.data.filter((game) => normalizeGameId(game?.name) === 'pokemon')
+    const possibleGames = response.data.filter((game) => (
+      normalizeGameId(game?.id).startsWith('pokemon')
+        || normalizeGameId(game?.name).startsWith('pokemon')
+    ))
+    const selectedGame = exactId.length === 1
+      ? exactId[0]
+      : exactId.length > 1
+        ? null
+        : exactName.length === 1
+          ? exactName[0]
+          : exactName.length > 1
+            ? null
+            : possibleGames.length === 1
+              ? possibleGames[0]
+              : null
+    if (!selectedGame || !asText(selectedGame.id)) {
+      const matches = (possibleGames.length ? possibleGames : response.data)
+        .slice(0, 10)
+        .map((game) => `${asText(game?.id) || '(sin id)'} (${asText(game?.name) || 'sin nombre'})`)
+        .join(', ')
+      throw new Error(
+        `JustTCG /v1/games did not identify one Pokémon game. Matches: ${matches || 'none'}.`,
+      )
     }
 
-    this.pokemonGameId = pokemonGames[0].id.trim()
+    this.pokemonGameId = selectedGame.id.trim()
     return this.pokemonGameId
   }
 

@@ -293,9 +293,32 @@ test('JustTCG stops before requesting cards when the games list has no Pokémon 
     },
   })
 
-  await assert.rejects(catalog.fetchPage(0), /exactly one Pokémon game/)
+  await assert.rejects(catalog.fetchPage(0), /did not identify one Pokémon game/)
   assert.equal(urls.length, 1)
   assert.equal(urls[0].pathname, '/v1/games')
+})
+
+test('JustTCG prefers the exact Pokémon game ID when the games list has related entries', async () => {
+  const urls = []
+  const catalog = new JustTcgPokemonCatalog({
+    pool: makePool(),
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async (url) => {
+      const parsed = new URL(url)
+      urls.push(parsed)
+      return parsed.pathname.endsWith('/games')
+        ? gamesResponse([
+          { id: 'pokemon-tcg', name: 'Pokémon Trading Card Game' },
+          { id: 'pokemon-pocket', name: 'Pokémon Pocket' },
+          { id: 'pokemon', name: 'Pokémon' },
+        ])
+        : cardsResponse([], 0, 0)
+    },
+  })
+
+  await catalog.fetchPage(0)
+
+  assert.equal(urls[1].searchParams.get('game'), 'pokemon')
 })
 
 test('JustTCG sync skips when another backend instance holds the lock', async () => {
