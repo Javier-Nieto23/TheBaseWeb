@@ -3,17 +3,76 @@ import test from 'node:test'
 import { AbstractCardCatalog } from './abstract-card-catalog.js'
 import { JustTcgPokemonCatalog } from './justtcg-pokemon-catalog.js'
 
-function makePool({ locked = true, lastSyncedAt = null, lastAttemptAt = null } = {}) {
+function makePool({
+  locked = true,
+  lastSyncedAt = null,
+  lastAttemptAt = null,
+  syncMode = null,
+  nextOffset = 0,
+  syncTotal = null,
+} = {}) {
   const statements = []
+  let syncState = lastSyncedAt || lastAttemptAt || syncMode
+    ? {
+      last_synced_at: lastSyncedAt,
+      last_attempt_at: lastAttemptAt,
+      card_count: 0,
+      page_count: 0,
+      sync_mode: syncMode || (lastSyncedAt ? 'incremental' : 'initial'),
+      next_offset: nextOffset,
+      sync_total: syncTotal,
+      sync_updated_after: null,
+      sync_cycle_started_at: null,
+    }
+    : null
   const client = {
     async query(sql, values) {
       statements.push({ sql, values })
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked }] }
       if (sql.includes('SELECT last_synced_at, last_attempt_at')) {
-        return {
-          rows: lastSyncedAt || lastAttemptAt
-            ? [{ last_synced_at: lastSyncedAt, last_attempt_at: lastAttemptAt }]
-            : [],
+        return { rows: syncState ? [syncState] : [] }
+      }
+      if (sql.includes('FROM public.pokemon_catalog_sync') && sql.includes('FOR UPDATE')) {
+        return { rows: syncState ? [syncState] : [] }
+      }
+      if (sql.includes('INSERT INTO public.pokemon_catalog_sync')) {
+        syncState = syncState || {
+          last_synced_at: null,
+          last_attempt_at: null,
+          card_count: 0,
+          page_count: 0,
+          sync_mode: 'initial',
+          next_offset: 0,
+          sync_total: null,
+          sync_updated_after: null,
+          sync_cycle_started_at: null,
+        }
+        syncState.last_attempt_at = new Date().toISOString()
+      }
+      if (sql.includes('UPDATE public.pokemon_catalog_sync')) {
+        if (sql.includes('sync_updated_after = $1')) {
+          syncState.sync_updated_after = values[0]
+          syncState.sync_cycle_started_at = new Date().toISOString()
+          syncState.next_offset = 0
+          syncState.sync_total = null
+          return { rows: [{ sync_cycle_started_at: syncState.sync_cycle_started_at }] }
+        } else if (sql.includes('SET last_synced_at = CASE')) {
+          syncState.last_synced_at = new Date().toISOString()
+          syncState.sync_mode = 'incremental'
+          syncState.next_offset = 0
+          syncState.sync_total = null
+          syncState.sync_updated_after = null
+          syncState.sync_cycle_started_at = null
+          syncState.card_count = values[1]
+          syncState.page_count += 1
+        } else {
+          syncState.sync_mode = values[0]
+          syncState.next_offset = values[1]
+          syncState.sync_total = values[2]
+          syncState.sync_updated_after = values[3]
+          syncState.sync_cycle_started_at = values[4]
+          syncState.card_count = values[2]
+          syncState.page_count += 1
         }
       }
       return { rows: [], rowCount: 1 }
@@ -33,7 +92,7 @@ function justTcgPage(data, total, offset) {
     data,
     meta: {
       total,
-      limit: 100,
+      limit: 20,
       offset,
       hasMore: offset + data.length < total,
     },
@@ -87,7 +146,7 @@ test('JustTCG sync authenticates, pages the Pokemon catalog, and maps prices', a
   const pool = makePool()
   const urls = []
   const requests = []
-  const firstPage = Array.from({ length: 100 }, (_, index) => ({
+  const firstPage = Array.from({ length: 20 }, (_, index) => ({
     ...charizard,
     uuid: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
     name: index === 0 ? charizard.name : `Charizard ${index}`,
@@ -102,8 +161,8 @@ test('JustTCG sync authenticates, pages the Pokemon catalog, and maps prices', a
     urls.push(new URL(url))
     requests.push(options)
     return urls.length === 1
-      ? justTcgPage(firstPage, 101, 0)
-      : justTcgPage([blastoise], 101, 100)
+      ? justTcgPage(firstPage, 21, 0)
+      : justTcgPage([blastoise], 21, 20)
   }
   const catalog = new JustTcgPokemonCatalog({
     pool,
@@ -115,14 +174,21 @@ test('JustTCG sync authenticates, pages the Pokemon catalog, and maps prices', a
   const result = await catalog.sync()
   const inserts = pool.statements.filter(({ sql }) => sql.includes('INSERT INTO public.pokemon_cards'))
 
-  assert.deepEqual(result, { status: 'updated', cards: 101, pages: 2 })
+  assert.deepEqual(result, {
+    status: 'updated',
+    cards: 21,
+    pages: 2,
+    totalCount: 21,
+    nextOffset: 0,
+    mode: 'initial',
+  })
   assert.equal(urls.length, 2)
   assert.equal(urls[0].origin + urls[0].pathname, 'https://api.justtcg.com/v1/cards')
   assert.equal(urls[0].searchParams.get('game'), 'pokemon')
-  assert.equal(urls[0].searchParams.get('limit'), '100')
+  assert.equal(urls[0].searchParams.get('limit'), '20')
   assert.equal(urls[0].searchParams.get('include_null_prices'), 'true')
   assert.equal(urls[0].searchParams.get('include_price_history'), 'false')
-  assert.equal(urls[1].searchParams.get('offset'), '100')
+  assert.equal(urls[1].searchParams.get('offset'), '20')
   assert.equal(requests[0].headers['x-api-key'], 'test-justtcg-api-key')
   assert.equal(inserts.length, 2)
   assert.ok(inserts[0].values.includes(firstPage[0].uuid))
@@ -170,7 +236,7 @@ test('JustTCG retries rate limits using Retry-After', async () => {
     waitImplementation: async (milliseconds) => waits.push(milliseconds),
   })
 
-  assert.deepEqual(await catalog.fetchPage(1), { cards: [], totalCount: 0 })
+  assert.deepEqual(await catalog.fetchPage(0), { cards: [], totalCount: 0 })
   assert.equal(requestCount, 2)
   assert.deepEqual(waits, [2000])
 })
@@ -228,10 +294,73 @@ test('scheduled JustTCG sync records its attempt and imports when due', async ()
 
   const result = await catalog.syncIfDue()
 
-  assert.deepEqual(result, { status: 'updated', cards: 0, pages: 1 })
+  assert.deepEqual(result, {
+    status: 'updated',
+    cards: 0,
+    pages: 1,
+    totalCount: 0,
+    nextOffset: 0,
+    mode: 'initial',
+  })
   assert.equal(fetchCount, 1)
   assert.ok(pool.statements.some(({ sql }) => (
     sql.includes('INSERT INTO public.pokemon_catalog_sync')
       && sql.includes('last_attempt_at')
   )))
+})
+
+test('JustTCG imports resume from the saved offset across bounded batches', async () => {
+  const pool = makePool()
+  const offsets = []
+  const catalog = new JustTcgPokemonCatalog({
+    pool,
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async (url) => {
+      const offset = Number(new URL(url).searchParams.get('offset'))
+      offsets.push(offset)
+      const cards = offset < 40
+        ? Array.from({ length: 20 }, (_, index) => ({
+          ...charizard,
+          uuid: `00000000-0000-4000-8000-${String(offset + index).padStart(12, '0')}`,
+        }))
+        : [{ ...charizard, uuid: '00000000-0000-4000-8000-000000000040' }]
+      return justTcgPage(cards, 41, offset)
+    },
+    waitImplementation: async () => {},
+  })
+
+  const firstBatch = await catalog.sync({ pagesPerRun: 1 })
+  const secondBatch = await catalog.sync({ pagesPerRun: 1 })
+  const finalBatch = await catalog.sync({ pagesPerRun: 1 })
+
+  assert.equal(firstBatch.status, 'partial')
+  assert.equal(firstBatch.nextOffset, 20)
+  assert.equal(secondBatch.status, 'partial')
+  assert.equal(secondBatch.nextOffset, 40)
+  assert.equal(finalBatch.status, 'updated')
+  assert.deepEqual(offsets, [0, 20, 40])
+})
+
+test('daily incremental JustTCG sync filters by updated_after', async () => {
+  const pool = makePool({
+    lastSyncedAt: '2026-12-21T12:00:00.000Z',
+    syncMode: 'incremental',
+  })
+  let requestedUpdatedAfter
+  const catalog = new JustTcgPokemonCatalog({
+    pool,
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async (url) => {
+      requestedUpdatedAfter = new URL(url).searchParams.get('updated_after')
+      return justTcgPage([], 0, 0)
+    },
+  })
+
+  const result = await catalog.sync({ pagesPerRun: 1 })
+
+  assert.equal(requestedUpdatedAfter, String(
+    Math.floor(new Date('2026-12-21T12:00:00.000Z').getTime() / 1000) - 1,
+  ))
+  assert.equal(result.status, 'updated')
+  assert.equal(result.mode, 'incremental')
 })

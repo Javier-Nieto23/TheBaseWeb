@@ -168,7 +168,10 @@ function PokemonCatalogPanel() {
         const data = await fetchJson('/api/admin/pokemon/catalog/sync-status')
         if (!active) return
         setSync(data.sync)
-        if (!data.sync.running && data.sync.status === 'updated') {
+        if (
+          !data.sync.running
+          && (data.sync.status === 'updated' || data.sync.status === 'partial')
+        ) {
           await loadCatalog('', 1)
           setAppliedSearch('')
           setSearch('')
@@ -237,7 +240,7 @@ function PokemonCatalogPanel() {
     try {
       const data = await fetchJson('/api/admin/pokemon/catalog/sync', { method: 'POST' })
       setSync(data.sync)
-      setNotice('Sincronización Pokémon iniciada. Cada página consultada cuenta como una solicitud de JustTCG.')
+      setNotice('Lote Pokémon iniciado. Si el catálogo no termina en este lote, la importación se reanudará automáticamente.')
     } catch (requestError) {
       setError(requestError.message)
     }
@@ -249,7 +252,7 @@ function PokemonCatalogPanel() {
         <p>SINGLES · POKÉMON</p>
         <h2>Catálogo de cartas Pokémon</h2>
         <span>
-          El backend sincroniza automáticamente cada 24 horas y puedes forzar una actualización aquí. Cada página consume una solicitud de JustTCG. Sus precios de variantes Near Mint se usan como referencia; define el precio USD y las existencias para publicar cada carta.
+          El plan Free permite 20 cartas por solicitud. El backend procesa hasta 25 páginas al día y reanuda la importación donde quedó; después actualiza cambios recientes. Cada página consume una solicitud. Sus variantes Near Mint se usan como referencia; define el precio USD y las existencias para publicar cada carta.
           {sync.lastSyncedAt
             ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} cartas).`
             : ' El catálogo aún no se ha sincronizado.'}
@@ -267,6 +270,11 @@ function PokemonCatalogPanel() {
           La última sincronización falló: {sync.error || 'revisa los registros del backend.'}
         </p>
       )}
+      {sync.nextOffset > 0 && (
+        <p className="tcg-admin-message" role="status">
+          Progreso guardado: {sync.nextOffset} de {sync.totalCount} cartas; continuará en la próxima ventana diaria.
+        </p>
+      )}
       <div className="pokemon-catalog-actions">
         <button
           className="tcg-sync-button"
@@ -274,7 +282,11 @@ function PokemonCatalogPanel() {
           onClick={synchronizeCatalog}
           type="button"
         >
-          {sync.running ? `Sincronizando ${sync.cardsProcessed || 0} cartas...` : 'Sincronizar Pokémon ahora'}
+          {sync.running
+            ? `Importando ${sync.nextOffset || 0}/${sync.totalCount || '...'} cartas...`
+            : sync.nextOffset
+              ? 'Continuar sincronización Pokémon'
+              : 'Sincronizar Pokémon ahora'}
         </button>
         <form className="pokemon-catalog-search" onSubmit={searchCatalog}>
           <input

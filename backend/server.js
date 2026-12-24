@@ -262,6 +262,9 @@ function startPokemonCatalogSync({ dueOnly = false } = {}) {
         status: result.status,
         cardsProcessed: result.cards,
         pagesProcessed: result.pages,
+        nextOffset: result.nextOffset || 0,
+        totalCount: result.totalCount || 0,
+        syncMode: result.mode || pokemonCatalogSyncState.syncMode,
       }
     })
     .catch((error) => {
@@ -542,7 +545,14 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
   try {
     const result = await pool.query(
       `
-        SELECT last_synced_at, last_attempt_at, card_count, page_count
+        SELECT
+          last_synced_at,
+          last_attempt_at,
+          card_count,
+          page_count,
+          sync_mode,
+          next_offset,
+          sync_total
         FROM public.pokemon_catalog_sync
         WHERE name = 'justtcg-pokemon'
       `,
@@ -556,6 +566,9 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
         lastAttemptAt: lastSync?.last_attempt_at || null,
         lastCardCount: lastSync?.card_count || 0,
         lastPageCount: lastSync?.page_count || 0,
+        syncMode: lastSync?.sync_mode || 'initial',
+        nextOffset: lastSync?.next_offset || 0,
+        totalCount: lastSync?.sync_total || lastSync?.card_count || 0,
       },
     })
   } catch (error) {

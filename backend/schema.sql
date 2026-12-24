@@ -308,12 +308,29 @@ CREATE TABLE IF NOT EXISTS public.pokemon_catalog_sync (
   last_synced_at TIMESTAMPTZ,
   last_attempt_at TIMESTAMPTZ,
   card_count INTEGER NOT NULL DEFAULT 0,
-  page_count INTEGER NOT NULL DEFAULT 0
+  page_count INTEGER NOT NULL DEFAULT 0,
+  sync_mode VARCHAR(16) NOT NULL DEFAULT 'initial',
+  next_offset INTEGER NOT NULL DEFAULT 0,
+  sync_total INTEGER,
+  sync_updated_after BIGINT,
+  sync_cycle_started_at TIMESTAMPTZ
 );
 
 ALTER TABLE public.pokemon_catalog_sync
   ALTER COLUMN last_synced_at DROP NOT NULL,
-  ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
+  ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS sync_mode VARCHAR(16) NOT NULL DEFAULT 'initial',
+  ADD COLUMN IF NOT EXISTS next_offset INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS sync_total INTEGER,
+  ADD COLUMN IF NOT EXISTS sync_updated_after BIGINT,
+  ADD COLUMN IF NOT EXISTS sync_cycle_started_at TIMESTAMPTZ;
+
+UPDATE public.pokemon_catalog_sync
+SET sync_mode = 'incremental'
+WHERE last_synced_at IS NOT NULL
+  AND sync_mode = 'initial'
+  AND next_offset = 0
+  AND sync_total IS NULL;
 
 CREATE TABLE IF NOT EXISTS public.tcg_sealed_catalog (
   id BIGSERIAL PRIMARY KEY,

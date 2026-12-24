@@ -4,8 +4,9 @@ const pokemonApiUrl = 'https://api.justtcg.com/v1/cards'
 const catalogLock = '752191024853'
 const scheduleLock = '752191024854'
 const syncIntervalMs = 24 * 60 * 60 * 1000
-const pageSize = 100
-const pageDelayMs = 1250
+const pageSize = 20
+const pageBudget = 25
+const pageDelayMs = 6500
 const retryLimit = 4
 const cardColumns = [
   'game',
@@ -82,6 +83,184 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
     return Boolean(this.apiKey)
   }
 
+  async sync({ pagesPerRun = pageBudget } = {}) {
+    if (!this.isConfigured) {
+      throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
+    }
+    if (!Number.isSafeInteger(pagesPerRun) || pagesPerRun < 1) {
+      throw new TypeError('The JustTCG page budget must be a positive integer.')
+    }
+
+    const client = await this.pool.connect()
+    let lockAcquired = false
+    try {
+      const lockResult = await client.query(
+        'SELECT pg_try_advisory_lock($1::bigint) AS locked',
+        [catalogLock],
+      )
+      lockAcquired = lockResult.rows[0]?.locked === true
+      if (!lockAcquired) {
+        return { status: 'already-running', cards: 0, pages: 0 }
+      }
+
+      await client.query(
+        `
+          INSERT INTO public.pokemon_catalog_sync (
+            name, last_synced_at, last_attempt_at, card_count, page_count, sync_mode
+          )
+          VALUES ('justtcg-pokemon', NULL, CURRENT_TIMESTAMP, 0, 0, 'initial')
+          ON CONFLICT (name)
+          DO UPDATE SET last_attempt_at = EXCLUDED.last_attempt_at
+        `,
+      )
+      const stateResult = await client.query(
+        `
+          SELECT
+            last_synced_at,
+            sync_mode,
+            next_offset,
+            sync_total,
+            sync_updated_after,
+            sync_cycle_started_at
+          FROM public.pokemon_catalog_sync
+          WHERE name = 'justtcg-pokemon'
+          FOR UPDATE
+        `,
+      )
+      const state = stateResult.rows[0]
+      const mode = state.sync_mode === 'incremental' || state.last_synced_at
+        ? 'incremental'
+        : 'initial'
+      let offset = Number(state.next_offset) || 0
+      let total = state.sync_total === null ? null : Number(state.sync_total)
+      let updatedAfter = state.sync_updated_after === null
+        ? null
+        : Number(state.sync_updated_after)
+      let cycleStartedAt = state.sync_cycle_started_at
+
+      if (mode === 'incremental' && updatedAfter === null) {
+        const lastSyncedAt = new Date(state.last_synced_at).getTime()
+        if (!Number.isFinite(lastSyncedAt)) {
+          throw new Error('The last JustTCG sync timestamp is invalid.')
+        }
+        updatedAfter = Math.max(0, Math.floor(lastSyncedAt / 1000) - 1)
+        const cycleResult = await client.query(
+          `
+            UPDATE public.pokemon_catalog_sync
+            SET sync_mode = 'incremental',
+                next_offset = 0,
+                sync_total = NULL,
+                sync_updated_after = $1,
+                sync_cycle_started_at = CURRENT_TIMESTAMP
+            WHERE name = 'justtcg-pokemon'
+            RETURNING sync_cycle_started_at
+          `,
+          [updatedAfter],
+        )
+        offset = 0
+        total = null
+        cycleStartedAt = cycleResult.rows[0]?.sync_cycle_started_at
+      }
+
+      let cardsProcessed = 0
+      let pagesProcessed = 0
+      while (pagesProcessed < pagesPerRun) {
+        const result = await this.fetchPage(
+          offset,
+          mode === 'incremental' ? updatedAfter : null,
+        )
+        if (
+          !Array.isArray(result.cards) ||
+          !Number.isSafeInteger(result.totalCount) ||
+          result.totalCount < 0 ||
+          result.cards.length > pageSize
+        ) {
+          throw new Error('JustTCG returned an invalid paginated card response.')
+        }
+
+        total = result.totalCount
+        if (result.cards.length === 0 && offset < total) {
+          throw new Error('JustTCG returned an empty page before the catalog ended.')
+        }
+
+        const nextOffset = offset + result.cards.length
+        const completed = nextOffset >= total
+        await client.query('BEGIN')
+        try {
+          await this.upsertCards(client, result.cards)
+          await client.query(
+            completed
+              ? `
+                UPDATE public.pokemon_catalog_sync
+                SET last_synced_at = CASE
+                      WHEN $1 = 'initial' THEN CURRENT_TIMESTAMP
+                      ELSE COALESCE(sync_cycle_started_at, CURRENT_TIMESTAMP)
+                    END,
+                    sync_mode = 'incremental',
+                    next_offset = 0,
+                    sync_total = NULL,
+                    sync_updated_after = NULL,
+                    sync_cycle_started_at = NULL,
+                    card_count = $2,
+                    page_count = page_count + 1
+                WHERE name = 'justtcg-pokemon'
+              `
+              : `
+                UPDATE public.pokemon_catalog_sync
+                SET sync_mode = $1,
+                    next_offset = $2,
+                    sync_total = $3,
+                    sync_updated_after = $4,
+                    sync_cycle_started_at = $5,
+                    card_count = $3,
+                    page_count = page_count + 1
+                WHERE name = 'justtcg-pokemon'
+              `,
+            completed
+              ? [mode, total]
+              : [mode, nextOffset, total, updatedAfter, cycleStartedAt],
+          )
+          await client.query('COMMIT')
+        } catch (error) {
+          await client.query('ROLLBACK')
+          throw error
+        }
+
+        cardsProcessed += result.cards.length
+        pagesProcessed += 1
+        offset = nextOffset
+        if (completed) {
+          return {
+            status: 'updated',
+            cards: cardsProcessed,
+            pages: pagesProcessed,
+            totalCount: total,
+            nextOffset: 0,
+            mode,
+          }
+        }
+      }
+
+      return {
+        status: 'partial',
+        cards: cardsProcessed,
+        pages: pagesProcessed,
+        totalCount: total,
+        nextOffset: offset,
+        mode,
+      }
+    } finally {
+      if (lockAcquired) {
+        try {
+          await client.query('SELECT pg_advisory_unlock($1::bigint)', [catalogLock])
+        } catch (error) {
+          console.error('JustTCG catalog advisory lock release failed:', error.message)
+        }
+      }
+      client.release()
+    }
+  }
+
   async syncIfDue({ now = Date.now(), intervalMs = syncIntervalMs } = {}) {
     if (!this.isConfigured) {
       throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
@@ -115,17 +294,6 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
         return { status: 'not-due', cards: 0, pages: 0 }
       }
 
-      await client.query(
-        `
-          INSERT INTO public.pokemon_catalog_sync (
-            name, last_synced_at, last_attempt_at, card_count, page_count
-          )
-          VALUES ('justtcg-pokemon', NULL, CURRENT_TIMESTAMP, 0, 0)
-          ON CONFLICT (name)
-          DO UPDATE SET last_attempt_at = EXCLUDED.last_attempt_at
-        `,
-      )
-
       return await this.sync()
     } finally {
       if (lockAcquired) {
@@ -139,18 +307,21 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
     }
   }
 
-  async fetchPage(page) {
+  async fetchPage(offset, updatedAfter = null) {
     if (!this.isConfigured) {
       throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
     }
-    if (page > 1) await this.wait(pageDelayMs)
+    if (offset > 0) await this.wait(pageDelayMs)
 
     const url = new URL(pokemonApiUrl)
     url.searchParams.set('game', 'pokemon')
     url.searchParams.set('limit', String(pageSize))
-    url.searchParams.set('offset', String((page - 1) * pageSize))
+    url.searchParams.set('offset', String(offset))
     url.searchParams.set('include_null_prices', 'true')
     url.searchParams.set('include_price_history', 'false')
+    if (updatedAfter !== null) {
+      url.searchParams.set('updated_after', String(updatedAfter))
+    }
 
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       let response
