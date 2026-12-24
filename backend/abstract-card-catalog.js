@@ -4,13 +4,26 @@ export class AbstractCardCatalog {
       throw new TypeError('AbstractCardCatalog cannot be instantiated directly.')
     }
 
-    const { pool, tableName, syncTableName, syncName, lockKey, columns } = options
+    const {
+      pool,
+      tableName,
+      syncTableName,
+      syncName,
+      lockKey,
+      columns,
+      conflictColumns = ['tcg', 'external_id'],
+    } = options
     if (
       !/^public\.[a-z_]+$/.test(tableName) ||
       !/^public\.[a-z_]+$/.test(syncTableName) ||
       !/^\d+$/.test(lockKey) ||
       !Array.isArray(columns) ||
-      columns.some((column) => !/^[a-z_]+$/.test(column))
+      columns.some((column) => !/^[a-z_]+$/.test(column)) ||
+      !Array.isArray(conflictColumns) ||
+      conflictColumns.length === 0 ||
+      conflictColumns.some((column) => (
+        !/^[a-z_]+$/.test(column) || !columns.includes(column)
+      ))
     ) {
       throw new TypeError('Card catalog database identifiers must be fixed valid names.')
     }
@@ -21,6 +34,7 @@ export class AbstractCardCatalog {
     this.syncName = syncName
     this.lockKey = lockKey
     this.columns = columns
+    this.conflictColumns = conflictColumns
   }
 
   async fetchPage() {
@@ -48,7 +62,7 @@ export class AbstractCardCatalog {
     })
 
     const assignments = this.columns
-      .slice(2)
+      .filter((column) => !this.conflictColumns.includes(column))
       .map((column) => `${column} = EXCLUDED.${column}`)
     assignments.push('updated_at = CURRENT_TIMESTAMP')
 
@@ -56,7 +70,7 @@ export class AbstractCardCatalog {
       `
         INSERT INTO ${this.tableName} (${this.columns.join(', ')}, updated_at)
         VALUES ${rows.join(', ')}
-        ON CONFLICT (tcg, external_id)
+        ON CONFLICT (${this.conflictColumns.join(', ')})
         DO UPDATE SET ${assignments.join(', ')}
       `,
       values,

@@ -133,7 +133,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               {cartItems.map((item) => {
                 const name = getCardName(item)
                 const unitPrice = getUnitMxnPrice(item)
-                const setName = item.set_name || item.expansion || item.set_code
+                const setName = item.set_name || item.set_id || item.expansion || item.set_code
                 const image = item.image_large_url
                   || item.image_normal_url
                   || item.image_small_url

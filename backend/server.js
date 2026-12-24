@@ -413,10 +413,9 @@ app.get(['/api/cards', '/api/pokemon-cards'], async (request, response) => {
     tcg === 'pokemon'
       ? [
         'catalog.name',
-        'catalog.card_name',
         'catalog.set_name',
-        'catalog.set_code',
-        'catalog.collector_number',
+        'catalog.set_id',
+        'catalog.number',
       ]
       : ['name', 'card_name', 'set_name', 'set_code', 'collector_number'],
     queryParameters,
@@ -426,8 +425,8 @@ app.get(['/api/cards', '/api/pokemon-cards'], async (request, response) => {
     ? `
       FROM public.pokemon_cards AS catalog
       INNER JOIN public.pokemon_inventory AS inventory
-        ON inventory.tcg = catalog.tcg
-        AND inventory.external_id = catalog.external_id
+        ON inventory.game = catalog.game
+        AND inventory.uuid = catalog.uuid
     `
     : `FROM public.${tableName}`
 
@@ -447,28 +446,23 @@ app.get(['/api/cards', '/api/pokemon-cards'], async (request, response) => {
             SELECT
               'pokemon'::text AS inventory_type,
               inventory.id,
-              catalog.tcg,
-              catalog.external_id,
+              catalog.game,
+              catalog.uuid,
+              catalog.card_id,
               catalog.name,
-              catalog.card_name,
-              catalog.set_code,
-              catalog.expansion,
+              catalog.set_id,
               catalog.set_name,
-              catalog.collector_number,
-              catalog.series,
+              catalog.number,
+              catalog.tcgplayer_id,
+              catalog.mtgjson_id,
+              catalog.scryfall_id,
               catalog.rarity,
-              catalog.mana_cost,
-              catalog.type_line,
-              catalog.colors,
-              catalog.image_url,
-              catalog.image_small_url,
-              catalog.image_normal_url,
-              catalog.image_large_url,
+              catalog.details,
+              catalog.variants,
               inventory.market_price,
               inventory.foil_price,
               inventory.foil,
-              inventory.quantity,
-              catalog.released_at
+              inventory.quantity
             ${inventorySource}
             ${whereClause}
             ORDER BY inventory.updated_at DESC NULLS LAST, inventory.id DESC
@@ -601,28 +595,39 @@ app.get('/api/admin/pokemon/catalog', requireAdmin, async (request, response) =>
         `
           SELECT COUNT(*)::int AS total
           FROM public.pokemon_cards AS card
-          WHERE $1::text IS NULL OR card.name ILIKE $1 OR card.set_name ILIKE $1
+          WHERE $1::text IS NULL
+            OR card.name ILIKE $1
+            OR card.set_name ILIKE $1
+            OR card.set_id ILIKE $1
+            OR card.number ILIKE $1
         `,
         [searchPattern],
       ),
       pool.query(
         `
           SELECT
-            card.external_id,
+            card.uuid,
+            card.card_id,
+            card.game,
             card.name,
+            card.set_id,
             card.set_name,
-            card.collector_number,
+            card.number,
+            card.tcgplayer_id,
+            card.mtgjson_id,
+            card.scryfall_id,
             card.rarity,
-            card.image_large_url,
-            card.image_normal_url,
+            card.details,
+            card.variants,
             inventory.id AS inventory_id,
             COALESCE(inventory.market_price, card.market_price) AS market_price,
             inventory.quantity
           FROM public.pokemon_cards AS card
           LEFT JOIN public.pokemon_inventory AS inventory
-            ON inventory.tcg = card.tcg AND inventory.external_id = card.external_id
+            ON inventory.game = card.game AND inventory.uuid = card.uuid
           WHERE $1::text IS NULL OR card.name ILIKE $1 OR card.set_name ILIKE $1
-          ORDER BY card.name, card.set_name, card.collector_number
+            OR card.set_id ILIKE $1 OR card.number ILIKE $1
+          ORDER BY card.name, card.set_name, card.number
           LIMIT $2 OFFSET $3
         `,
         [searchPattern, limit, offset],
@@ -641,14 +646,14 @@ app.get('/api/admin/pokemon/catalog', requireAdmin, async (request, response) =>
 })
 
 app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response) => {
-  const externalId = typeof request.body?.externalId === 'string'
-    ? request.body.externalId.trim()
+  const uuid = typeof request.body?.uuid === 'string'
+    ? request.body.uuid.trim()
     : ''
   const priceUsd = Number(request.body?.priceUsd)
   const quantity = request.body?.quantity
   if (
-    !externalId ||
-    externalId.length > 100 ||
+    !uuid ||
+    uuid.length > 100 ||
     !Number.isFinite(priceUsd) ||
     priceUsd <= 0 ||
     priceUsd > 100000000 ||
@@ -666,27 +671,22 @@ app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response)
     const result = await pool.query(
       `
         INSERT INTO public.pokemon_inventory (
-          tcg, external_id, name, card_name, set_code, expansion, set_name,
-          collector_number, series, rarity, mana_cost, type_line, oracle_text,
-          power, toughness, colors, color_identity, keywords, image_url,
-          image_small_url, image_normal_url, image_large_url, scryfall_uri,
-          released_at, market_price, foil_price, card_data, quantity
+          game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
+          mtgjson_id, scryfall_id, rarity, details, variants, market_price,
+          foil_price, quantity
         )
         SELECT
-          tcg, external_id, name, card_name, set_code, expansion, set_name,
-          collector_number, series, rarity, mana_cost, type_line, oracle_text,
-          power, toughness, colors, color_identity, keywords, image_url,
-          image_small_url, image_normal_url, image_large_url, scryfall_uri,
-          released_at, $2, foil_price, card_data, $3
+          game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
+          mtgjson_id, scryfall_id, rarity, details, variants, $2, foil_price, $3
         FROM public.pokemon_cards
-        WHERE external_id = $1
-        ON CONFLICT (tcg, external_id) DO UPDATE
+        WHERE uuid = $1
+        ON CONFLICT (game, uuid) DO UPDATE
         SET market_price = EXCLUDED.market_price,
           quantity = EXCLUDED.quantity,
           updated_at = CURRENT_TIMESTAMP
-        RETURNING id, external_id, market_price, quantity
+        RETURNING id, uuid, market_price, quantity
       `,
-      [externalId, priceUsd.toFixed(2), quantity],
+      [uuid, priceUsd.toFixed(2), quantity],
     )
     if (!result.rows[0]) {
       response.status(404).json({ error: 'No se encontró la carta Pokémon en el catálogo sincronizado.' })

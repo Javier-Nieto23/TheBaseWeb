@@ -75,7 +75,7 @@ function PokemonStockControls({ card, onSave, busy }) {
       className="pokemon-stock-form"
       onSubmit={(event) => {
         event.preventDefault()
-        onSave(card.external_id, priceUsd, Number(quantity))
+        onSave(card.uuid, priceUsd, Number(quantity))
       }}
     >
       <label>
@@ -212,7 +212,7 @@ function PokemonCatalogPanel() {
     }
   }
 
-  async function saveInventory(externalId, priceUsd, quantity) {
+  async function saveInventory(uuid, priceUsd, quantity) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -220,7 +220,7 @@ function PokemonCatalogPanel() {
       await fetchJson('/api/admin/pokemon/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ externalId, priceUsd: Number(priceUsd), quantity }),
+        body: JSON.stringify({ uuid, priceUsd: Number(priceUsd), quantity }),
       })
       await loadCatalog()
       setNotice('Precio en USD y existencias Pokémon guardados.')
@@ -302,17 +302,15 @@ function PokemonCatalogPanel() {
         <>
           <div className="pokemon-catalog-list">
             {catalog.map((card) => (
-              <article className="pokemon-catalog-item" key={card.external_id}>
+            <article className="pokemon-catalog-item" key={card.uuid}>
                 <div className="tcg-admin-product-image">
-                  {card.image_normal_url || card.image_large_url
-                    ? <img alt="" loading="lazy" src={card.image_normal_url || card.image_large_url} />
-                    : <span>Sin imagen</span>}
+                <span>Sin imagen</span>
                 </div>
                 <div className="tcg-admin-product-details">
                   <p>{card.set_name || 'Pokémon TCG'} · {card.rarity || 'Rareza sin dato'}</p>
                   <h3>{card.name}</h3>
                   <span>
-                    {card.collector_number || card.external_id}
+                    {card.number || card.card_id || card.uuid}
                     {card.market_price ? ` · Precio actual: $${Number(card.market_price).toFixed(2)} USD` : ''}
                     {card.inventory_id ? ` · En inventario: ${card.quantity}` : ' · Aún no agregada al inventario'}
                   </span>

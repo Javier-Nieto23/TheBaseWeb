@@ -81,81 +81,224 @@ CREATE TABLE IF NOT EXISTS public.magic_catalog_sync (
 
 CREATE TABLE IF NOT EXISTS public.pokemon_cards (
   id BIGSERIAL PRIMARY KEY,
-  tcg VARCHAR(30) NOT NULL,
-  external_id VARCHAR(100) NOT NULL,
+  game VARCHAR(30) NOT NULL,
+  uuid VARCHAR(100) NOT NULL,
+  card_id VARCHAR(255),
   name VARCHAR(255) NOT NULL,
-  card_name VARCHAR(255),
-  set_code VARCHAR(20),
-  expansion VARCHAR(20),
+  set_id VARCHAR(255),
   set_name VARCHAR(255),
-  collector_number VARCHAR(50),
-  series VARCHAR(50),
+  number VARCHAR(100),
+  tcgplayer_id VARCHAR(100),
+  mtgjson_id VARCHAR(100),
+  scryfall_id VARCHAR(100),
   rarity VARCHAR(50),
-  mana_cost VARCHAR(255),
-  type_line TEXT,
-  oracle_text TEXT,
-  power VARCHAR(20),
-  toughness VARCHAR(20),
-  colors JSONB,
-  color_identity JSONB,
-  keywords JSONB,
-  image_url TEXT,
-  image_small_url TEXT,
-  image_normal_url TEXT,
-  image_large_url TEXT,
-  scryfall_uri TEXT,
-  released_at DATE,
+  details TEXT,
+  variants JSONB NOT NULL DEFAULT '[]'::jsonb,
   market_price DECIMAL(12,2),
   foil_price DECIMAL(12,2),
-  card_data JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (tcg, external_id)
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE INDEX IF NOT EXISTS pokemon_cards_name_idx
-  ON public.pokemon_cards (name);
 
 CREATE TABLE IF NOT EXISTS public.pokemon_inventory (
   id BIGSERIAL PRIMARY KEY,
-  tcg VARCHAR(30) NOT NULL,
-  external_id VARCHAR(100) NOT NULL,
+  game VARCHAR(30) NOT NULL,
+  uuid VARCHAR(100) NOT NULL,
+  card_id VARCHAR(255),
   name VARCHAR(255) NOT NULL,
-  card_name VARCHAR(255),
-  set_code VARCHAR(20),
-  expansion VARCHAR(20),
+  set_id VARCHAR(255),
   set_name VARCHAR(255),
-  collector_number VARCHAR(50),
-  series VARCHAR(50),
+  number VARCHAR(100),
+  tcgplayer_id VARCHAR(100),
+  mtgjson_id VARCHAR(100),
+  scryfall_id VARCHAR(100),
   rarity VARCHAR(50),
-  mana_cost VARCHAR(255),
-  type_line TEXT,
-  oracle_text TEXT,
-  power VARCHAR(20),
-  toughness VARCHAR(20),
-  colors JSONB,
-  color_identity JSONB,
-  keywords JSONB,
-  image_url TEXT,
-  image_small_url TEXT,
-  image_normal_url TEXT,
-  image_large_url TEXT,
-  scryfall_uri TEXT,
-  released_at DATE,
+  details TEXT,
+  variants JSONB NOT NULL DEFAULT '[]'::jsonb,
   market_price DECIMAL(12,2),
   foil_price DECIMAL(12,2),
-  card_data JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   quantity INTEGER NOT NULL DEFAULT 0,
-  foil BOOLEAN NOT NULL DEFAULT FALSE,
-  UNIQUE (tcg, external_id),
-  FOREIGN KEY (tcg, external_id)
-    REFERENCES public.pokemon_cards (tcg, external_id) ON DELETE RESTRICT
+  foil BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+ALTER TABLE public.pokemon_cards
+  ADD COLUMN IF NOT EXISTS game VARCHAR(30),
+  ADD COLUMN IF NOT EXISTS uuid VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS card_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS set_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS number VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS tcgplayer_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS mtgjson_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS scryfall_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS details TEXT,
+  ADD COLUMN IF NOT EXISTS variants JSONB;
+
 ALTER TABLE public.pokemon_inventory
+  ADD COLUMN IF NOT EXISTS game VARCHAR(30),
+  ADD COLUMN IF NOT EXISTS uuid VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS card_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS set_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS number VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS tcgplayer_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS mtgjson_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS scryfall_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS details TEXT,
+  ADD COLUMN IF NOT EXISTS variants JSONB,
   ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'pokemon_cards'
+      AND column_name = 'external_id'
+  ) THEN
+    EXECUTE $migration$
+      UPDATE public.pokemon_cards
+      SET game = COALESCE(NULLIF(card_data->>'game', ''), NULLIF(tcg, ''), game, 'Pokemon'),
+          uuid = COALESCE(NULLIF(card_data->>'uuid', ''), NULLIF(external_id, ''), uuid),
+          card_id = COALESCE(NULLIF(card_data->>'id', ''), card_id),
+          set_id = COALESCE(NULLIF(card_data->>'set', ''), NULLIF(set_code, ''), set_id),
+          set_name = COALESCE(NULLIF(card_data->>'set_name', ''), set_name),
+          number = COALESCE(NULLIF(card_data->>'number', ''), NULLIF(collector_number, ''), number),
+          tcgplayer_id = COALESCE(NULLIF(card_data->>'tcgplayerId', ''), tcgplayer_id),
+          mtgjson_id = COALESCE(NULLIF(card_data->>'mtgjsonId', ''), mtgjson_id),
+          scryfall_id = COALESCE(NULLIF(card_data->>'scryfallId', ''), scryfall_id),
+          rarity = COALESCE(NULLIF(card_data->>'rarity', ''), rarity),
+          details = COALESCE(card_data->>'details', details),
+          variants = CASE
+            WHEN jsonb_typeof(card_data->'variants') = 'array' THEN card_data->'variants'
+            ELSE COALESCE(variants, '[]'::jsonb)
+          END
+    $migration$;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'pokemon_inventory'
+      AND column_name = 'external_id'
+  ) THEN
+    EXECUTE $migration$
+      UPDATE public.pokemon_inventory
+      SET game = COALESCE(NULLIF(card_data->>'game', ''), NULLIF(tcg, ''), game, 'Pokemon'),
+          uuid = COALESCE(NULLIF(card_data->>'uuid', ''), NULLIF(external_id, ''), uuid),
+          card_id = COALESCE(NULLIF(card_data->>'id', ''), card_id),
+          set_id = COALESCE(NULLIF(card_data->>'set', ''), NULLIF(set_code, ''), set_id),
+          set_name = COALESCE(NULLIF(card_data->>'set_name', ''), set_name),
+          number = COALESCE(NULLIF(card_data->>'number', ''), NULLIF(collector_number, ''), number),
+          tcgplayer_id = COALESCE(NULLIF(card_data->>'tcgplayerId', ''), tcgplayer_id),
+          mtgjson_id = COALESCE(NULLIF(card_data->>'mtgjsonId', ''), mtgjson_id),
+          scryfall_id = COALESCE(NULLIF(card_data->>'scryfallId', ''), scryfall_id),
+          rarity = COALESCE(NULLIF(card_data->>'rarity', ''), rarity),
+          details = COALESCE(card_data->>'details', details),
+          variants = CASE
+            WHEN jsonb_typeof(card_data->'variants') = 'array' THEN card_data->'variants'
+            ELSE COALESCE(variants, '[]'::jsonb)
+          END
+    $migration$;
+  END IF;
+END;
+$$;
+
+ALTER TABLE public.pokemon_inventory
+  DROP CONSTRAINT IF EXISTS pokemon_inventory_tcg_external_id_fkey;
+
+ALTER TABLE public.pokemon_cards
+  DROP CONSTRAINT IF EXISTS pokemon_cards_tcg_external_id_key;
+
+ALTER TABLE public.pokemon_inventory
+  DROP CONSTRAINT IF EXISTS pokemon_inventory_tcg_external_id_key;
+
+ALTER TABLE public.pokemon_cards
+  ALTER COLUMN game SET NOT NULL,
+  ALTER COLUMN uuid SET NOT NULL,
+  ALTER COLUMN variants SET DEFAULT '[]'::jsonb,
+  ALTER COLUMN variants SET NOT NULL;
+
+ALTER TABLE public.pokemon_inventory
+  ALTER COLUMN game SET NOT NULL,
+  ALTER COLUMN uuid SET NOT NULL,
+  ALTER COLUMN variants SET DEFAULT '[]'::jsonb,
+  ALTER COLUMN variants SET NOT NULL;
+
+ALTER TABLE public.pokemon_cards
+  DROP COLUMN IF EXISTS tcg,
+  DROP COLUMN IF EXISTS external_id,
+  DROP COLUMN IF EXISTS card_name,
+  DROP COLUMN IF EXISTS set_code,
+  DROP COLUMN IF EXISTS expansion,
+  DROP COLUMN IF EXISTS collector_number,
+  DROP COLUMN IF EXISTS series,
+  DROP COLUMN IF EXISTS mana_cost,
+  DROP COLUMN IF EXISTS type_line,
+  DROP COLUMN IF EXISTS oracle_text,
+  DROP COLUMN IF EXISTS power,
+  DROP COLUMN IF EXISTS toughness,
+  DROP COLUMN IF EXISTS colors,
+  DROP COLUMN IF EXISTS color_identity,
+  DROP COLUMN IF EXISTS keywords,
+  DROP COLUMN IF EXISTS image_url,
+  DROP COLUMN IF EXISTS image_small_url,
+  DROP COLUMN IF EXISTS image_normal_url,
+  DROP COLUMN IF EXISTS image_large_url,
+  DROP COLUMN IF EXISTS scryfall_uri,
+  DROP COLUMN IF EXISTS released_at,
+  DROP COLUMN IF EXISTS card_data;
+
+ALTER TABLE public.pokemon_inventory
+  DROP COLUMN IF EXISTS tcg,
+  DROP COLUMN IF EXISTS external_id,
+  DROP COLUMN IF EXISTS card_name,
+  DROP COLUMN IF EXISTS set_code,
+  DROP COLUMN IF EXISTS expansion,
+  DROP COLUMN IF EXISTS collector_number,
+  DROP COLUMN IF EXISTS series,
+  DROP COLUMN IF EXISTS mana_cost,
+  DROP COLUMN IF EXISTS type_line,
+  DROP COLUMN IF EXISTS oracle_text,
+  DROP COLUMN IF EXISTS power,
+  DROP COLUMN IF EXISTS toughness,
+  DROP COLUMN IF EXISTS colors,
+  DROP COLUMN IF EXISTS color_identity,
+  DROP COLUMN IF EXISTS keywords,
+  DROP COLUMN IF EXISTS image_url,
+  DROP COLUMN IF EXISTS image_small_url,
+  DROP COLUMN IF EXISTS image_normal_url,
+  DROP COLUMN IF EXISTS image_large_url,
+  DROP COLUMN IF EXISTS scryfall_uri,
+  DROP COLUMN IF EXISTS released_at,
+  DROP COLUMN IF EXISTS card_data;
+
+CREATE UNIQUE INDEX IF NOT EXISTS pokemon_cards_game_uuid_idx
+  ON public.pokemon_cards (game, uuid);
+
+CREATE UNIQUE INDEX IF NOT EXISTS pokemon_inventory_game_uuid_idx
+  ON public.pokemon_inventory (game, uuid);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'pokemon_inventory_game_uuid_fkey'
+      AND conrelid = 'public.pokemon_inventory'::regclass
+  ) THEN
+    ALTER TABLE public.pokemon_inventory
+      ADD CONSTRAINT pokemon_inventory_game_uuid_fkey
+      FOREIGN KEY (game, uuid)
+      REFERENCES public.pokemon_cards (game, uuid)
+      ON DELETE RESTRICT;
+  END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS pokemon_cards_name_idx
+  ON public.pokemon_cards (name);
 
 CREATE INDEX IF NOT EXISTS pokemon_inventory_name_idx
   ON public.pokemon_inventory (name);

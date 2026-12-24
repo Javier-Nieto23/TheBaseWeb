@@ -198,7 +198,7 @@ export class Payments {
             SELECT
               id,
               name,
-              card_name,
+              name AS card_name,
               market_price::text AS market_price,
               foil_price::text AS foil_price,
               foil,

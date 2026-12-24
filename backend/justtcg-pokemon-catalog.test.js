@@ -44,6 +44,9 @@ const charizard = {
   number: '4/102',
   rarity: 'Rare Holo',
   details: 'Stage 2 Pokémon',
+  tcgplayerId: '123456',
+  mtgjsonId: null,
+  scryfallId: null,
   variants: [
     {
       uuid: 'normal-nm',
@@ -79,7 +82,7 @@ test('JustTCG sync authenticates, pages the Pokemon catalog, and maps prices', a
   const requests = []
   const firstPage = Array.from({ length: 100 }, (_, index) => ({
     ...charizard,
-    uuid: `test-card-${index}`,
+    uuid: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
     name: index === 0 ? charizard.name : `Charizard ${index}`,
   }))
   const blastoise = {
@@ -116,9 +119,16 @@ test('JustTCG sync authenticates, pages the Pokemon catalog, and maps prices', a
   assert.equal(requests[0].headers['x-api-key'], 'test-justtcg-api-key')
   assert.equal(inserts.length, 2)
   assert.ok(inserts[0].values.includes(firstPage[0].uuid))
+  assert.ok(inserts[0].values.includes(firstPage[0].id))
+  assert.ok(inserts[0].values.includes(firstPage[0].game))
+  assert.ok(inserts[0].values.includes(firstPage[0].set))
+  assert.ok(inserts[0].values.includes(firstPage[0].number))
+  assert.ok(inserts[0].values.includes(firstPage[0].tcgplayerId))
   assert.ok(inserts[0].values.includes('120.50'))
   assert.ok(inserts[0].values.includes('180.25'))
-  assert.ok(inserts[0].values.includes(JSON.stringify(firstPage[0])))
+  assert.ok(inserts[0].values.includes(JSON.stringify(firstPage[0].variants)))
+  assert.ok(inserts[0].sql.includes('ON CONFLICT (game, uuid)'))
+  assert.ok(pool.statements.some(({ sql }) => sql.includes('UPDATE public.pokemon_inventory')))
   assert.ok(pool.statements.some(({ sql }) => sql.includes('INSERT INTO public.pokemon_catalog_sync')))
 })
 

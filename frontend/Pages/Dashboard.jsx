@@ -186,8 +186,8 @@ function InventoryCardImage({ card, name }) {
 
 function InventoryCard({ card, cartQuantity, onAdd }) {
   const name = card.card_name?.trim() || card.name
-  const setName = card.set_name || card.expansion || card.set_code
-  const setDetails = [setName, card.collector_number].filter(Boolean).join(' · ')
+  const setName = card.set_name || card.set_id || card.expansion || card.set_code
+  const setDetails = [setName, card.number || card.collector_number].filter(Boolean).join(' · ')
   const price = card.price_mxn === null || card.price_mxn === undefined
     ? null
     : Number(card.price_mxn)

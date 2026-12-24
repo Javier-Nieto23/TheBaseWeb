@@ -6,33 +6,21 @@ const pageSize = 100
 const pageDelayMs = 1250
 const retryLimit = 4
 const cardColumns = [
-  'tcg',
-  'external_id',
+  'game',
+  'uuid',
+  'card_id',
   'name',
-  'card_name',
-  'set_code',
-  'expansion',
+  'set_id',
   'set_name',
-  'collector_number',
-  'series',
+  'number',
+  'tcgplayer_id',
+  'mtgjson_id',
+  'scryfall_id',
   'rarity',
-  'mana_cost',
-  'type_line',
-  'oracle_text',
-  'power',
-  'toughness',
-  'colors',
-  'color_identity',
-  'keywords',
-  'image_url',
-  'image_small_url',
-  'image_normal_url',
-  'image_large_url',
-  'scryfall_uri',
-  'released_at',
+  'details',
+  'variants',
   'market_price',
   'foil_price',
-  'card_data',
 ]
 
 function wait(milliseconds) {
@@ -41,10 +29,6 @@ function wait(milliseconds) {
 
 function asText(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
-}
-
-function asJsonArray(value) {
-  return JSON.stringify(Array.isArray(value) ? value : [])
 }
 
 function normalizePrice(value) {
@@ -85,6 +69,7 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
       syncName: 'justtcg-pokemon',
       lockKey: catalogLock,
       columns: cardColumns,
+      conflictColumns: ['game', 'uuid'],
     })
     this.apiKey = apiKey
     this.fetch = fetchImplementation
@@ -164,46 +149,65 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
   }
 
   mapCard(card) {
-    const externalId = asText(card?.uuid) || asText(card?.id)
+    const uuid = asText(card?.uuid)
+    const game = asText(card?.game)
     if (
-      !externalId ||
+      !uuid ||
+      !game ||
       typeof card?.name !== 'string' ||
       !card.name.trim()
     ) {
-      throw new Error('JustTCG returned a card without a stable ID or name.')
+      throw new Error('JustTCG returned a card without a stable UUID, game, or name.')
     }
 
     const variants = Array.isArray(card.variants) ? card.variants : []
-    const setId = asText(card.set)
     return [
-      'Pokemon',
-      externalId,
+      game,
+      uuid,
+      asText(card.id),
       card.name.trim(),
-      card.name.trim(),
-      setId,
-      setId,
+      asText(card.set),
       asText(card.set_name),
       asText(card.number),
-      null,
-      asText(card.rarity) || 'unknown',
-      null,
+      asText(card.tcgplayerId),
+      asText(card.mtgjsonId),
+      asText(card.scryfallId),
+      asText(card.rarity),
       asText(card.details),
-      null,
-      null,
-      null,
-      asJsonArray(card.colors),
-      asJsonArray(card.color_identity),
-      asJsonArray(card.keywords),
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
+      JSON.stringify(variants),
       getMarketPrice(variants, false),
       getMarketPrice(variants, true),
-      JSON.stringify(card),
     ]
+  }
+
+  async upsertCards(client, cards) {
+    await super.upsertCards(client, cards)
+    if (cards.length === 0) return
+
+    const uuids = cards.map((card) => card.uuid)
+    await client.query(
+      `
+        UPDATE public.pokemon_inventory AS inventory
+        SET card_id = catalog.card_id,
+            name = catalog.name,
+            set_id = catalog.set_id,
+            set_name = catalog.set_name,
+            number = catalog.number,
+            tcgplayer_id = catalog.tcgplayer_id,
+            mtgjson_id = catalog.mtgjson_id,
+            scryfall_id = catalog.scryfall_id,
+            rarity = catalog.rarity,
+            details = catalog.details,
+            variants = catalog.variants,
+            foil_price = catalog.foil_price,
+            updated_at = CURRENT_TIMESTAMP
+        FROM public.pokemon_cards AS catalog
+        WHERE inventory.game = catalog.game
+          AND inventory.uuid = catalog.uuid
+          AND catalog.uuid = ANY($1::varchar[])
+      `,
+      [uuids],
+    )
   }
 }
 
