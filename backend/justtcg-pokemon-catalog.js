@@ -37,6 +37,13 @@ function asText(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
+function getTcgplayerImageUrl(value) {
+  const tcgplayerId = asText(value)
+  return tcgplayerId && /^\d+$/.test(tcgplayerId)
+    ? `https://tcgplayer-cdn.tcgplayer.com/product/${tcgplayerId}_200w.jpg`
+    : null
+}
+
 function normalizeGameName(value) {
   return typeof value === 'string'
     ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
@@ -123,6 +130,7 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
         return { status: 'already-running', cards: 0, pages: 0 }
       }
 
+      await this.backfillImages(client)
       await client.query(
         `
           INSERT INTO public.pokemon_catalog_sync (
@@ -509,7 +517,7 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
       asText(card.set_name),
       asText(card.number),
       asText(card.tcgplayerId),
-      null,
+      getTcgplayerImageUrl(card.tcgplayerId),
       asText(card.mtgjsonId),
       asText(card.scryfallId),
       asText(card.rarity),
@@ -518,6 +526,31 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
       getMarketPrice(variants, false),
       getMarketPrice(variants, true),
     ]
+  }
+
+  async backfillImages(client) {
+    await client.query(
+      `
+        UPDATE public.pokemon_cards
+        SET image_url = 'https://tcgplayer-cdn.tcgplayer.com/product/'
+          || tcgplayer_id || '_200w.jpg'
+        WHERE game = 'pokemon'
+          AND image_url IS NULL
+          AND tcgplayer_id ~ '^[0-9]+$'
+      `,
+    )
+    await client.query(
+      `
+        UPDATE public.pokemon_inventory AS inventory
+        SET image_url = catalog.image_url
+        FROM public.pokemon_cards AS catalog
+        WHERE inventory.game = 'pokemon'
+          AND catalog.game = inventory.game
+          AND catalog.uuid = inventory.uuid
+          AND catalog.image_url IS NOT NULL
+          AND inventory.image_url IS DISTINCT FROM catalog.image_url
+      `,
+    )
   }
 
   async upsertCards(client, cards) {

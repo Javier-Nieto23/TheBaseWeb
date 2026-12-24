@@ -203,6 +203,14 @@ test('JustTCG lists games first, then imports only Pokémon cards and maps price
   assert.ok(inserts[0].values.includes(JSON.stringify(firstPage[0].variants)))
   assert.ok(inserts[0].sql.includes('ON CONFLICT (game, uuid)'))
   assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('UPDATE public.pokemon_cards')
+      && sql.includes("tcgplayer_id || '_200w.jpg'")
+  )))
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('UPDATE public.pokemon_inventory AS inventory')
+      && sql.includes('catalog.image_url')
+  )))
+  assert.ok(pool.statements.some(({ sql }) => (
     sql.includes('UPDATE public.pokemon_inventory') && sql.includes('catalog_matches')
   )))
   assert.ok(pool.statements.some(({ sql }) => sql.includes("DELETE FROM public.pokemon_cards AS stale")))
@@ -216,7 +224,11 @@ test('JustTCG lists games first, then imports only Pokémon cards and maps price
   assert.equal(mappedCard[4], 'base-set-pokemon')
   assert.equal(mappedCard[6], '77/102')
   assert.equal(mappedCard[7], '100077')
-  assert.equal(mappedCard[8], null)
+  assert.equal(mappedCard[8], 'https://tcgplayer-cdn.tcgplayer.com/product/100077_200w.jpg')
+  assert.equal(
+    catalog.mapCard(pokemonCard(78, { tcgplayerId: 'not-a-product-id' }))[8],
+    null,
+  )
   assert.equal(mappedCard[11], 'Rare Holo')
   assert.equal(mappedCard[12], 'Stage 2 Pokémon')
   assert.equal(JSON.parse(mappedCard[13]).length, 3)
