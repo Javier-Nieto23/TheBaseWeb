@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS public.pokemon_cards (
   set_name VARCHAR(255),
   number VARCHAR(100),
   tcgplayer_id VARCHAR(100),
+  image_url TEXT,
   mtgjson_id VARCHAR(100),
   scryfall_id VARCHAR(100),
   rarity VARCHAR(50),
@@ -110,6 +111,7 @@ CREATE TABLE IF NOT EXISTS public.pokemon_inventory (
   set_name VARCHAR(255),
   number VARCHAR(100),
   tcgplayer_id VARCHAR(100),
+  image_url TEXT,
   mtgjson_id VARCHAR(100),
   scryfall_id VARCHAR(100),
   rarity VARCHAR(50),
@@ -130,6 +132,7 @@ ALTER TABLE public.pokemon_cards
   ADD COLUMN IF NOT EXISTS set_id VARCHAR(255),
   ADD COLUMN IF NOT EXISTS number VARCHAR(100),
   ADD COLUMN IF NOT EXISTS tcgplayer_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS image_url TEXT,
   ADD COLUMN IF NOT EXISTS mtgjson_id VARCHAR(100),
   ADD COLUMN IF NOT EXISTS scryfall_id VARCHAR(100),
   ADD COLUMN IF NOT EXISTS details TEXT,
@@ -142,6 +145,7 @@ ALTER TABLE public.pokemon_inventory
   ADD COLUMN IF NOT EXISTS set_id VARCHAR(255),
   ADD COLUMN IF NOT EXISTS number VARCHAR(100),
   ADD COLUMN IF NOT EXISTS tcgplayer_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS image_url TEXT,
   ADD COLUMN IF NOT EXISTS mtgjson_id VARCHAR(100),
   ADD COLUMN IF NOT EXISTS scryfall_id VARCHAR(100),
   ADD COLUMN IF NOT EXISTS details TEXT,
@@ -243,7 +247,6 @@ ALTER TABLE public.pokemon_cards
   DROP COLUMN IF EXISTS colors,
   DROP COLUMN IF EXISTS color_identity,
   DROP COLUMN IF EXISTS keywords,
-  DROP COLUMN IF EXISTS image_url,
   DROP COLUMN IF EXISTS image_small_url,
   DROP COLUMN IF EXISTS image_normal_url,
   DROP COLUMN IF EXISTS image_large_url,
@@ -267,7 +270,6 @@ ALTER TABLE public.pokemon_inventory
   DROP COLUMN IF EXISTS colors,
   DROP COLUMN IF EXISTS color_identity,
   DROP COLUMN IF EXISTS keywords,
-  DROP COLUMN IF EXISTS image_url,
   DROP COLUMN IF EXISTS image_small_url,
   DROP COLUMN IF EXISTS image_normal_url,
   DROP COLUMN IF EXISTS image_large_url,
@@ -313,6 +315,7 @@ CREATE TABLE IF NOT EXISTS public.pokemon_catalog_sync (
   next_offset INTEGER NOT NULL DEFAULT 0,
   sync_total INTEGER,
   sync_updated_after BIGINT,
+  sync_updated_since TIMESTAMPTZ,
   sync_cycle_started_at TIMESTAMPTZ
 );
 
@@ -323,6 +326,7 @@ ALTER TABLE public.pokemon_catalog_sync
   ADD COLUMN IF NOT EXISTS next_offset INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS sync_total INTEGER,
   ADD COLUMN IF NOT EXISTS sync_updated_after BIGINT,
+  ADD COLUMN IF NOT EXISTS sync_updated_since TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS sync_cycle_started_at TIMESTAMPTZ;
 
 UPDATE public.pokemon_catalog_sync

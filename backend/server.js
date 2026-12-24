@@ -1,7 +1,7 @@
 import express from 'express'
 import { OAuth2Client } from 'google-auth-library'
 import { Auth, AuthError } from './auth.js'
-import { JustTcgPokemonCatalog } from './justtcg-pokemon-catalog.js'
+import { ApiTcgPokemonCatalog } from './apitcg-pokemon-catalog.js'
 import { pool } from './database.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
@@ -21,7 +21,7 @@ const payments = new Payments({ pool })
 const requireAuth = auth.requireAuth()
 const requireAdmin = auth.requireAdmin()
 const tcgCsv = new TcgCsvClient()
-const pokemonCatalog = new JustTcgPokemonCatalog({ pool })
+const pokemonCatalog = new ApiTcgPokemonCatalog({ pool })
 const defaultPageSize = 12
 const maxPageSize = 48
 const maxPageNumber = 10000
@@ -39,6 +39,8 @@ let pokemonCatalogSyncState = {
   status: 'idle',
   cardsProcessed: 0,
   pagesProcessed: 0,
+  nextCursor: 0,
+  totalCount: null,
   error: null,
 }
 
@@ -252,6 +254,7 @@ function startPokemonCatalogSync({ dueOnly = false } = {}) {
     status: 'running',
     cardsProcessed: 0,
     pagesProcessed: 0,
+    nextCursor: 0,
     error: null,
   }
   const syncPromise = (dueOnly ? pokemonCatalog.syncIfDue() : pokemonCatalog.sync())
@@ -262,13 +265,13 @@ function startPokemonCatalogSync({ dueOnly = false } = {}) {
         status: result.status,
         cardsProcessed: result.cards,
         pagesProcessed: result.pages,
-        nextOffset: result.nextOffset || 0,
-        totalCount: result.totalCount || 0,
+        nextCursor: result.nextCursor || 0,
+        totalCount: result.totalCount ?? null,
         syncMode: result.mode || pokemonCatalogSyncState.syncMode,
       }
     })
     .catch((error) => {
-      console.error('JustTCG Pokémon catalog synchronization failed:', error.message)
+      console.error('API TCG Pokémon catalog synchronization failed:', error.message)
       pokemonCatalogSyncState = {
         ...pokemonCatalogSyncState,
         running: false,
@@ -457,6 +460,7 @@ app.get(['/api/cards', '/api/pokemon-cards'], async (request, response) => {
               catalog.set_name,
               catalog.number,
               catalog.tcgplayer_id,
+              catalog.image_url,
               catalog.mtgjson_id,
               catalog.scryfall_id,
               catalog.rarity,
@@ -551,10 +555,10 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
           card_count,
           page_count,
           sync_mode,
-          next_offset,
+          next_offset AS next_cursor,
           sync_total
         FROM public.pokemon_catalog_sync
-        WHERE name = 'justtcg-pokemon'
+        WHERE name = 'apitcg-pokemon'
       `,
     )
     const lastSync = result.rows[0]
@@ -567,8 +571,8 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
         lastCardCount: lastSync?.card_count || 0,
         lastPageCount: lastSync?.page_count || 0,
         syncMode: lastSync?.sync_mode || 'initial',
-        nextOffset: lastSync?.next_offset || 0,
-        totalCount: lastSync?.sync_total || lastSync?.card_count || 0,
+        nextCursor: lastSync?.next_cursor || 0,
+        totalCount: lastSync?.sync_total ?? null,
       },
     })
   } catch (error) {
@@ -580,7 +584,7 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
 app.post('/api/admin/pokemon/catalog/sync', requireAdmin, (_request, response) => {
   if (!pokemonCatalog.isConfigured) {
     response.status(503).json({
-      error: 'Configura JUSTTCG_API_KEY en el backend antes de sincronizar.',
+      error: 'Configura APITCG_API_KEY en el backend antes de sincronizar.',
     })
     return
   }
@@ -628,6 +632,7 @@ app.get('/api/admin/pokemon/catalog', requireAdmin, async (request, response) =>
             card.set_name,
             card.number,
             card.tcgplayer_id,
+            card.image_url,
             card.mtgjson_id,
             card.scryfall_id,
             card.rarity,
@@ -686,12 +691,12 @@ app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response)
       `
         INSERT INTO public.pokemon_inventory (
           game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
-          mtgjson_id, scryfall_id, rarity, details, variants, market_price,
+          image_url, mtgjson_id, scryfall_id, rarity, details, variants, market_price,
           foil_price, quantity
         )
         SELECT
           game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
-          mtgjson_id, scryfall_id, rarity, details, variants, $2, foil_price, $3
+          image_url, mtgjson_id, scryfall_id, rarity, details, variants, $2, foil_price, $3
         FROM public.pokemon_cards
         WHERE uuid = $1
         ON CONFLICT (game, uuid) DO UPDATE

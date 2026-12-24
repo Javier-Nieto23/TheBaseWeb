@@ -252,15 +252,15 @@ function PokemonCatalogPanel() {
         <p>SINGLES · POKÉMON</p>
         <h2>Catálogo de cartas Pokémon</h2>
         <span>
-          El plan Free permite 20 cartas por solicitud. El backend procesa hasta 25 páginas al día y reanuda la importación donde quedó; después actualiza cambios recientes. Cada página consume una solicitud. Sus variantes Near Mint se usan como referencia; define el precio USD y las existencias para publicar cada carta.
+          API TCG Free incluye 1,000 solicitudes al mes y hasta 100 cartas por solicitud. El backend procesa hasta 25 páginas al día (máximo aproximado de 775 solicitudes al mes) y reanuda la importación por cursor; después consulta cambios recientes. Cada página consume una solicitud. Los precios de mercado y las imágenes de TCGplayer sirven como referencia; define el precio USD y las existencias para publicar cada carta.
           {sync.lastSyncedAt
-            ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} cartas).`
+            ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} cartas procesadas).`
             : ' El catálogo aún no se ha sincronizado.'}
         </span>
       </div>
       {!sync.configured && (
         <p className="pokemon-catalog-warning" role="status">
-          Añade JUSTTCG_API_KEY a las variables de entorno del backend para sincronizar.
+          Añade APITCG_API_KEY a las variables de entorno del backend para sincronizar.
         </p>
       )}
       {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
@@ -270,9 +270,9 @@ function PokemonCatalogPanel() {
           La última sincronización falló: {sync.error || 'revisa los registros del backend.'}
         </p>
       )}
-      {sync.nextOffset > 0 && (
+      {sync.nextCursor > 0 && (
         <p className="tcg-admin-message" role="status">
-          Progreso guardado: {sync.nextOffset} de {sync.totalCount} cartas; continuará en la próxima ventana diaria.
+          Progreso guardado hasta la carta ID {sync.nextCursor}; la importación continuará en la próxima ventana diaria.
         </p>
       )}
       <div className="pokemon-catalog-actions">
@@ -283,8 +283,8 @@ function PokemonCatalogPanel() {
           type="button"
         >
           {sync.running
-            ? `Importando ${sync.nextOffset || 0}/${sync.totalCount || '...'} cartas...`
-            : sync.nextOffset
+            ? `Importando después del ID ${sync.nextCursor || 0}...`
+            : sync.nextCursor
               ? 'Continuar sincronización Pokémon'
               : 'Sincronizar Pokémon ahora'}
         </button>
@@ -308,7 +308,7 @@ function PokemonCatalogPanel() {
         <p className="tcg-admin-empty">
           {sync.configured
             ? 'No se encontraron cartas; sincroniza el catálogo o prueba otra búsqueda.'
-            : 'El catálogo aparecerá aquí después de configurar JustTCG y sincronizarlo.'}
+            : 'El catálogo aparecerá aquí después de configurar API TCG y sincronizarlo.'}
         </p>
       ) : (
         <>
@@ -316,7 +316,9 @@ function PokemonCatalogPanel() {
             {catalog.map((card) => (
             <article className="pokemon-catalog-item" key={card.uuid}>
                 <div className="tcg-admin-product-image">
-                <span>Sin imagen</span>
+                {card.image_url
+                  ? <img alt="" loading="lazy" src={card.image_url} />
+                  : <span>Sin imagen</span>}
                 </div>
                 <div className="tcg-admin-product-details">
                   <p>{card.set_name || 'Pokémon TCG'} · {card.rarity || 'Rareza sin dato'}</p>
@@ -560,7 +562,7 @@ function TcgAdmin({ onBack }) {
         <p>THE BASE · ADMINISTRACIÓN</p>
         <h1>Administración de inventario TCG</h1>
         <span>
-          Administra las cartas Pokémon sincronizadas desde JustTCG y el catálogo de productos sellados de Magic.
+          Administra las cartas Pokémon sincronizadas desde API TCG y el catálogo de productos sellados de Magic.
         </span>
       </header>
 
