@@ -1,14 +1,15 @@
 import { AbstractCardCatalog } from './abstract-card-catalog.js'
 
-const productsApiUrl = 'https://api.apitcg.com/api/products'
+const gamesApiUrl = 'https://api.justtcg.com/v1/games'
+const cardsApiUrl = 'https://api.justtcg.com/v1/cards'
 const catalogLock = '752191024853'
 const scheduleLock = '752191024854'
 const syncIntervalMs = 24 * 60 * 60 * 1000
-const pageSize = 100
+const pageSize = 20
 const pageBudget = 25
-const pageDelayMs = 250
+const pageDelayMs = 6500
 const retryLimit = 4
-const syncName = 'apitcg-pokemon'
+const syncName = 'justtcg-pokemon-v2'
 const cardColumns = [
   'game',
   'uuid',
@@ -36,9 +37,10 @@ function asText(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-function asId(value) {
-  const id = typeof value === 'number' ? value : Number(value)
-  return Number.isSafeInteger(id) && id > 0 ? id : null
+function normalizeGameName(value) {
+  return typeof value === 'string'
+    ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+    : ''
 }
 
 function normalizePrice(value) {
@@ -47,45 +49,34 @@ function normalizePrice(value) {
   return Number.isFinite(price) && price >= 0 ? price.toFixed(2) : null
 }
 
-function getImageUrl(images) {
-  if (!Array.isArray(images)) return null
-  for (const image of images) {
-    for (const size of ['large', 'medium', 'small']) {
-      const candidate = asText(image?.[size])
-      if (!candidate) continue
-      try {
-        if (new URL(candidate).protocol === 'https:') return candidate
-      } catch {
-        continue
-      }
+function getNearMintVariant(variants, isFoil) {
+  return variants.find((variant) => {
+    if (typeof variant?.condition !== 'string' || variant.condition.toLowerCase() !== 'near mint') {
+      return false
     }
-  }
-  return null
+    const foilPrinting = typeof variant.printing === 'string'
+      && variant.printing.toLowerCase().includes('foil')
+    return foilPrinting === isFoil
+      && variant.priceStatus !== 'expired'
+      && normalizePrice(variant.price) !== null
+  })
 }
 
-function getFoilPrice(printings) {
-  if (!Array.isArray(printings)) return null
-  const foilPrinting = printings.find((printing) => (
-    typeof printing?.subTypeName === 'string'
-      && /foil|holo/i.test(printing.subTypeName)
-      && normalizePrice(printing.prices?.market) !== null
-  ))
-  return foilPrinting ? normalizePrice(foilPrinting.prices.market) : null
+function getMarketPrice(variants, isFoil) {
+  const nearMintVariant = getNearMintVariant(variants, isFoil)
+  return nearMintVariant ? normalizePrice(nearMintVariant.price) : null
 }
 
-function getUpdatedSince(value) {
+function asUnixTimestamp(value) {
   if (value === null || value === undefined) return null
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime())) {
-    throw new Error('The last API TCG sync timestamp is invalid.')
-  }
-  return date.toISOString()
+  const timestamp = Number(value)
+  return Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : null
 }
 
-export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
+export class JustTcgPokemonCatalog extends AbstractCardCatalog {
   constructor({
     pool,
-    apiKey = process.env.APITCG_API_KEY?.trim() || '',
+    apiKey = process.env.JUSTTCG_API_KEY?.trim() || '',
     fetchImplementation = fetch,
     waitImplementation = wait,
   }) {
@@ -101,6 +92,7 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
     this.apiKey = apiKey
     this.fetch = fetchImplementation
     this.wait = waitImplementation
+    this.pokemonGameId = null
   }
 
   get isConfigured() {
@@ -109,10 +101,10 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
 
   async sync({ pagesPerRun = pageBudget } = {}) {
     if (!this.isConfigured) {
-      throw new Error('Configura APITCG_API_KEY en las variables de entorno del backend.')
+      throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
     }
     if (!Number.isSafeInteger(pagesPerRun) || pagesPerRun < 1 || pagesPerRun > pageBudget) {
-      throw new TypeError(`The API TCG page budget must be between 1 and ${pageBudget}.`)
+      throw new TypeError(`The JustTCG page budget must be between 1 and ${pageBudget}.`)
     }
 
     const client = await this.pool.connect()
@@ -144,7 +136,8 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
             last_synced_at,
             sync_mode,
             next_offset,
-            sync_updated_since,
+            sync_total,
+            sync_updated_after,
             sync_cycle_started_at
           FROM public.pokemon_catalog_sync
           WHERE name = $1
@@ -156,26 +149,33 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
       const mode = state.sync_mode === 'incremental' || state.last_synced_at
         ? 'incremental'
         : 'initial'
-      let cursor = Number(state.next_offset) || 0
-      let updatedSince = getUpdatedSince(state.sync_updated_since)
+      let offset = Number(state.next_offset) || 0
+      let total = state.sync_total === null ? null : Number(state.sync_total)
+      let updatedAfter = asUnixTimestamp(state.sync_updated_after)
       let cycleStartedAt = state.sync_cycle_started_at
 
-      if (mode === 'incremental' && updatedSince === null) {
-        updatedSince = getUpdatedSince(state.last_synced_at)
+      if (mode === 'incremental' && updatedAfter === null) {
+        const lastSyncedAt = new Date(state.last_synced_at).getTime()
+        if (!Number.isFinite(lastSyncedAt)) {
+          throw new Error('The last JustTCG sync timestamp is invalid.')
+        }
+        updatedAfter = Math.max(0, Math.floor(lastSyncedAt / 1000) - 1)
         const cycleResult = await client.query(
           `
             UPDATE public.pokemon_catalog_sync
             SET sync_mode = 'incremental',
                 next_offset = 0,
                 sync_total = NULL,
-                sync_updated_since = $1,
+                sync_updated_after = $1,
+                sync_updated_since = NULL,
                 sync_cycle_started_at = CURRENT_TIMESTAMP
             WHERE name = $2
             RETURNING sync_cycle_started_at
           `,
-          [updatedSince, syncName],
+          [updatedAfter, syncName],
         )
-        cursor = 0
+        offset = 0
+        total = null
         cycleStartedAt = cycleResult.rows[0]?.sync_cycle_started_at
       }
 
@@ -183,28 +183,53 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
       let pagesProcessed = 0
       while (pagesProcessed < pagesPerRun) {
         const result = await this.fetchPage(
-          cursor,
-          mode === 'incremental' ? updatedSince : null,
+          offset,
+          mode === 'incremental' ? updatedAfter : null,
         )
-        if (!Array.isArray(result.cards) || result.cards.length > pageSize) {
-          throw new Error('API TCG returned an invalid paginated card response.')
+        if (
+          !Array.isArray(result.cards) ||
+          !Number.isSafeInteger(result.totalCount) ||
+          result.totalCount < 0 ||
+          typeof result.hasMore !== 'boolean' ||
+          result.cards.length > pageSize
+        ) {
+          throw new Error('JustTCG returned an invalid paginated card response.')
         }
 
-        let previousId = cursor
-        for (const card of result.cards) {
-          const id = asId(card?._id)
-          if (!id || id <= previousId) {
-            throw new Error('API TCG returned cards outside the requested cursor order.')
-          }
-          previousId = id
+        if (result.cards.length === 0 && result.hasMore) {
+          throw new Error('JustTCG returned an empty page before the catalog ended.')
         }
-
-        const completed = result.cards.length === 0
-        const nextCursor = completed ? cursor : previousId
+        total = result.totalCount
+        const nextOffset = offset + result.cards.length
+        if (nextOffset > total) {
+          throw new Error('JustTCG returned more cards than the catalog total.')
+        }
+        if (result.hasMore !== (nextOffset < total)) {
+          throw new Error('JustTCG returned inconsistent pagination metadata.')
+        }
+        const completed = !result.hasMore || nextOffset >= total
         const nextCardsProcessed = cardsProcessed + result.cards.length
         await client.query('BEGIN')
         try {
           await this.upsertCards(client, result.cards)
+          if (completed && mode === 'initial' && total > 0) {
+            await client.query(
+              `
+                DELETE FROM public.pokemon_cards AS stale
+                WHERE LOWER(stale.game) = 'pokemon'
+                  AND (
+                    stale.uuid LIKE 'apitcg-%'
+                    OR stale.game <> 'pokemon'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM public.pokemon_inventory AS inventory
+                    WHERE inventory.game = stale.game
+                      AND inventory.uuid = stale.uuid
+                  )
+              `,
+            )
+          }
           await client.query(
             completed
               ? `
@@ -216,8 +241,8 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
                     sync_mode = 'incremental',
                     next_offset = 0,
                     sync_total = NULL,
-                    sync_updated_since = NULL,
                     sync_updated_after = NULL,
+                    sync_updated_since = NULL,
                     sync_cycle_started_at = NULL,
                     card_count = $2,
                     page_count = page_count + 1
@@ -227,16 +252,17 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
                 UPDATE public.pokemon_catalog_sync
                 SET sync_mode = $1,
                     next_offset = $2,
-                    sync_total = NULL,
-                    sync_updated_since = $3,
-                    sync_cycle_started_at = $4,
-                    card_count = $5,
+                    sync_total = $3,
+                    sync_updated_after = $4,
+                    sync_updated_since = NULL,
+                    sync_cycle_started_at = $5,
+                    card_count = $3,
                     page_count = page_count + 1
                 WHERE name = $6
               `,
             completed
-              ? [mode, nextCardsProcessed, syncName]
-              : [mode, nextCursor, updatedSince, cycleStartedAt, nextCardsProcessed, syncName],
+              ? [mode, total, syncName]
+              : [mode, nextOffset, total, updatedAfter, cycleStartedAt, syncName],
           )
           await client.query('COMMIT')
         } catch (error) {
@@ -246,14 +272,14 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
 
         cardsProcessed = nextCardsProcessed
         pagesProcessed += 1
-        cursor = nextCursor
+        offset = nextOffset
         if (completed) {
           return {
             status: 'updated',
             cards: cardsProcessed,
             pages: pagesProcessed,
-            totalCount: null,
-            nextCursor: 0,
+            totalCount: total,
+            nextOffset: 0,
             mode,
           }
         }
@@ -263,8 +289,8 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
         status: 'partial',
         cards: cardsProcessed,
         pages: pagesProcessed,
-        totalCount: null,
-        nextCursor: cursor,
+        totalCount: total,
+        nextOffset: offset,
         mode,
       }
     } finally {
@@ -272,7 +298,7 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
         try {
           await client.query('SELECT pg_advisory_unlock($1::bigint)', [catalogLock])
         } catch (error) {
-          console.error('API TCG catalog advisory lock release failed:', error.message)
+          console.error('JustTCG catalog advisory lock release failed:', error.message)
         }
       }
       client.release()
@@ -281,7 +307,7 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
 
   async syncIfDue({ now = Date.now(), intervalMs = syncIntervalMs } = {}) {
     if (!this.isConfigured) {
-      throw new Error('Configura APITCG_API_KEY en las variables de entorno del backend.')
+      throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
     }
 
     const client = await this.pool.connect()
@@ -319,33 +345,81 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
         try {
           await client.query('SELECT pg_advisory_unlock($1::bigint)', [scheduleLock])
         } catch (error) {
-          console.error('API TCG schedule advisory lock release failed:', error.message)
+          console.error('JustTCG schedule advisory lock release failed:', error.message)
         }
       }
       client.release()
     }
   }
 
-  async fetchPage(afterId = 0, updatedSince = null) {
+  async getPokemonGameId() {
+    if (this.pokemonGameId) return this.pokemonGameId
     if (!this.isConfigured) {
-      throw new Error('Configura APITCG_API_KEY en las variables de entorno del backend.')
+      throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
     }
-    if (!Number.isSafeInteger(afterId) || afterId < 0) {
-      throw new TypeError('The API TCG cursor must be a non-negative integer.')
-    }
-    if (afterId > 0) await this.wait(pageDelayMs)
 
-    const url = new URL(productsApiUrl)
-    url.searchParams.set('tcg', 'pokemon')
-    url.searchParams.set('type', 'card')
-    url.searchParams.set('sortBy', '_id')
-    url.searchParams.set('sortOrder', 'asc')
+    const url = new URL(gamesApiUrl)
+    const response = await this.requestJson(url, 'games')
+    if (!Array.isArray(response?.data)) {
+      throw new Error('JustTCG returned an invalid games response.')
+    }
+
+    const pokemonGames = response.data.filter((game) => {
+      const id = normalizeGameName(game?.id)
+      const name = normalizeGameName(game?.name)
+      return id === 'pokemon'
+        || id.startsWith('pokemon ')
+        || name === 'pokemon'
+        || name.startsWith('pokemon ')
+    })
+    if (pokemonGames.length !== 1 || !asText(pokemonGames[0]?.id)) {
+      throw new Error('JustTCG did not return exactly one Pokémon game in /v1/games.')
+    }
+
+    this.pokemonGameId = pokemonGames[0].id.trim()
+    return this.pokemonGameId
+  }
+
+  async fetchPage(offset, updatedAfter = null) {
+    if (!this.isConfigured) {
+      throw new Error('Configura JUSTTCG_API_KEY en las variables de entorno del backend.')
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new TypeError('The JustTCG offset must be a non-negative integer.')
+    }
+    if (offset > 0) await this.wait(pageDelayMs)
+
+    const gameId = await this.getPokemonGameId()
+    const url = new URL(cardsApiUrl)
+    url.searchParams.set('game', gameId)
     url.searchParams.set('limit', String(pageSize))
-    url.searchParams.set('afterId', String(afterId))
-    if (updatedSince !== null) {
-      url.searchParams.set('updatedSince', updatedSince)
+    url.searchParams.set('offset', String(offset))
+    url.searchParams.set('include_null_prices', 'true')
+    url.searchParams.set('include_price_history', 'false')
+    if (updatedAfter !== null) {
+      url.searchParams.set('updated_after', String(updatedAfter))
     }
 
+    const response = await this.requestJson(url, 'cards')
+    if (
+      !Array.isArray(response?.data) ||
+      !Number.isSafeInteger(response.meta?.total) ||
+      response.meta.total < 0 ||
+      !Number.isSafeInteger(response.meta?.offset) ||
+      response.meta.offset !== offset ||
+      typeof response.meta?.hasMore !== 'boolean'
+    ) {
+      throw new Error('JustTCG returned an invalid paginated card response.')
+    }
+
+    return {
+      cards: response.data,
+      totalCount: response.meta.total,
+      hasMore: response.meta.hasMore,
+    }
+  }
+
+  async requestJson(url, endpoint) {
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       let response
       try {
@@ -358,7 +432,7 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
         })
       } catch (error) {
         if (attempt === retryLimit) {
-          throw new Error(`API TCG request failed: ${error.message}`)
+          throw new Error(`JustTCG ${endpoint} request failed: ${error.message}`)
         }
         await this.wait(1000 * (2 ** attempt))
         continue
@@ -366,7 +440,10 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
 
       if (response.status === 429 || response.status >= 500) {
         if (attempt === retryLimit) {
-          throw new Error(`API TCG returned HTTP ${response.status} after ${retryLimit + 1} attempts.`)
+          const body = (await response.text()).slice(0, 500)
+          throw new Error(
+            `JustTCG ${endpoint} returned HTTP ${response.status} after ${retryLimit + 1} attempts. ${body}`,
+          )
         }
         const retryAfter = Number(response.headers.get('retry-after'))
         const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
@@ -378,64 +455,49 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
 
       if (!response.ok) {
         const body = (await response.text()).slice(0, 500)
-        throw new Error(`API TCG request failed: HTTP ${response.status} - ${body}`)
+        throw new Error(`JustTCG ${endpoint} request failed: HTTP ${response.status} - ${body}`)
       }
 
-      let data
       try {
-        data = await response.json()
+        return await response.json()
       } catch {
-        throw new Error('API TCG returned invalid JSON.')
+        throw new Error(`JustTCG ${endpoint} returned invalid JSON.`)
       }
-      if (data?.success !== true || !Array.isArray(data.data) || data.total !== null) {
-        throw new Error('API TCG returned an invalid cursor response.')
-      }
-
-      return { cards: data.data }
     }
 
-    throw new Error('API TCG request retries exhausted.')
+    throw new Error(`JustTCG ${endpoint} request retries exhausted.`)
   }
 
   mapCard(card) {
-    const id = asId(card?._id)
-    const name = asText(card?.name)
-    if (id === null || !name || asText(card?.tcg?._id) !== 'pokemon') {
-      throw new Error('API TCG returned a Pokémon card without a valid ID, game, or name.')
+    const uuid = asText(card?.uuid)
+    const gameName = normalizeGameName(card?.game)
+    if (
+      !uuid ||
+      !gameName.startsWith('pokemon') ||
+      typeof card?.name !== 'string' ||
+      !card.name.trim()
+    ) {
+      throw new Error('JustTCG returned a card without a stable UUID, Pokémon game, or name.')
     }
 
-    const attributes = card.attributes && typeof card.attributes === 'object'
-      ? card.attributes
-      : {}
-    const markets = card.markets && typeof card.markets === 'object'
-      ? card.markets
-      : {}
-    const tcgplayer = markets.tcgplayer && typeof markets.tcgplayer === 'object'
-      ? markets.tcgplayer
-      : {}
-    const printings = Array.isArray(tcgplayer.printings) ? tcgplayer.printings : []
-    const details = JSON.stringify({
-      attributes,
-      alias: card.alias && typeof card.alias === 'object' ? card.alias : {},
-    })
-
+    const variants = Array.isArray(card.variants) ? card.variants : []
     return [
       'pokemon',
-      `apitcg-${id}`,
-      String(id),
-      name,
-      asText(card.set?._id),
-      asText(card.set?.name),
-      asText(attributes.Number) || asText(card.code),
-      tcgplayer.id === undefined || tcgplayer.id === null ? null : String(tcgplayer.id),
-      getImageUrl(card.images),
+      uuid,
+      asText(card.id),
+      card.name.trim(),
+      asText(card.set),
+      asText(card.set_name),
+      asText(card.number),
+      asText(card.tcgplayerId),
       null,
-      null,
-      asText(attributes.Rarity),
-      details,
-      JSON.stringify(printings),
-      normalizePrice(tcgplayer.prices?.market),
-      getFoilPrice(printings),
+      asText(card.mtgjsonId),
+      asText(card.scryfallId),
+      asText(card.rarity),
+      asText(card.details),
+      JSON.stringify(variants),
+      getMarketPrice(variants, false),
+      getMarketPrice(variants, true),
     ]
   }
 
@@ -443,7 +505,7 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
     await super.upsertCards(client, cards)
     if (cards.length === 0) return
 
-    const uuids = cards.map((card) => `apitcg-${card._id}`)
+    const uuids = cards.map((card) => card.uuid)
     await client.query(
       `
         UPDATE public.pokemon_inventory AS inventory
@@ -470,17 +532,18 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
     )
 
     const tcgplayerIds = [...new Set(cards
-      .map((card) => card.markets?.tcgplayer?.id)
-      .filter((id) => id !== null && id !== undefined)
+      .map((card) => card.tcgplayerId)
+      .filter((id) => id !== null && id !== undefined && String(id).trim())
       .map(String))]
     if (tcgplayerIds.length === 0) return
 
     await client.query(
       `
         WITH catalog_matches AS (
-          SELECT tcgplayer_id
+          SELECT tcgplayer_id, MIN(uuid) AS uuid
           FROM public.pokemon_cards
           WHERE game = 'pokemon'
+            AND uuid = ANY($2::varchar[])
             AND tcgplayer_id = ANY($1::varchar[])
           GROUP BY tcgplayer_id
           HAVING COUNT(*) = 1
@@ -513,16 +576,23 @@ export class ApiTcgPokemonCatalog extends AbstractCardCatalog {
         JOIN inventory_matches USING (tcgplayer_id)
         JOIN public.pokemon_cards AS catalog
           ON catalog.game = 'pokemon'
-          AND catalog.tcgplayer_id = matched.tcgplayer_id
+          AND catalog.uuid = matched.uuid
         WHERE LOWER(inventory.game) = 'pokemon'
           AND inventory.tcgplayer_id = matched.tcgplayer_id
           AND inventory.uuid IS DISTINCT FROM catalog.uuid
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.pokemon_inventory AS collision
+            WHERE collision.game = catalog.game
+              AND collision.uuid = catalog.uuid
+              AND collision.id <> inventory.id
+          )
       `,
-      [tcgplayerIds],
+      [tcgplayerIds, uuids],
     )
   }
 }
 
 export function syncPokemonCatalog(pool, options = {}) {
-  return new ApiTcgPokemonCatalog({ pool, ...options }).sync()
+  return new JustTcgPokemonCatalog({ pool, ...options }).sync()
 }

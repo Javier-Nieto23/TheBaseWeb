@@ -1,7 +1,7 @@
 import express from 'express'
 import { OAuth2Client } from 'google-auth-library'
 import { Auth, AuthError } from './auth.js'
-import { ApiTcgPokemonCatalog } from './apitcg-pokemon-catalog.js'
+import { JustTcgPokemonCatalog } from './justtcg-pokemon-catalog.js'
 import { pool } from './database.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
@@ -21,7 +21,7 @@ const payments = new Payments({ pool })
 const requireAuth = auth.requireAuth()
 const requireAdmin = auth.requireAdmin()
 const tcgCsv = new TcgCsvClient()
-const pokemonCatalog = new ApiTcgPokemonCatalog({ pool })
+const pokemonCatalog = new JustTcgPokemonCatalog({ pool })
 const defaultPageSize = 12
 const maxPageSize = 48
 const maxPageNumber = 10000
@@ -39,8 +39,8 @@ let pokemonCatalogSyncState = {
   status: 'idle',
   cardsProcessed: 0,
   pagesProcessed: 0,
-  nextCursor: 0,
-  totalCount: null,
+  nextOffset: 0,
+  totalCount: 0,
   error: null,
 }
 
@@ -254,7 +254,7 @@ function startPokemonCatalogSync({ dueOnly = false } = {}) {
     status: 'running',
     cardsProcessed: 0,
     pagesProcessed: 0,
-    nextCursor: 0,
+    nextOffset: 0,
     error: null,
   }
   const syncPromise = (dueOnly ? pokemonCatalog.syncIfDue() : pokemonCatalog.sync())
@@ -265,13 +265,13 @@ function startPokemonCatalogSync({ dueOnly = false } = {}) {
         status: result.status,
         cardsProcessed: result.cards,
         pagesProcessed: result.pages,
-        nextCursor: result.nextCursor || 0,
-        totalCount: result.totalCount ?? null,
+        nextOffset: result.nextOffset || 0,
+        totalCount: result.totalCount || 0,
         syncMode: result.mode || pokemonCatalogSyncState.syncMode,
       }
     })
     .catch((error) => {
-      console.error('API TCG Pokémon catalog synchronization failed:', error.message)
+      console.error('JustTCG Pokémon catalog synchronization failed:', error.message)
       pokemonCatalogSyncState = {
         ...pokemonCatalogSyncState,
         running: false,
@@ -555,10 +555,10 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
           card_count,
           page_count,
           sync_mode,
-          next_offset AS next_cursor,
+          next_offset,
           sync_total
         FROM public.pokemon_catalog_sync
-        WHERE name = 'apitcg-pokemon'
+        WHERE name = 'justtcg-pokemon-v2'
       `,
     )
     const lastSync = result.rows[0]
@@ -571,8 +571,8 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
         lastCardCount: lastSync?.card_count || 0,
         lastPageCount: lastSync?.page_count || 0,
         syncMode: lastSync?.sync_mode || 'initial',
-        nextCursor: lastSync?.next_cursor || 0,
-        totalCount: lastSync?.sync_total ?? null,
+        nextOffset: lastSync?.next_offset || 0,
+        totalCount: lastSync?.sync_total || lastSync?.card_count || 0,
       },
     })
   } catch (error) {
@@ -584,7 +584,7 @@ app.get('/api/admin/pokemon/catalog/sync-status', requireAdmin, async (_request,
 app.post('/api/admin/pokemon/catalog/sync', requireAdmin, (_request, response) => {
   if (!pokemonCatalog.isConfigured) {
     response.status(503).json({
-      error: 'Configura APITCG_API_KEY en el backend antes de sincronizar.',
+      error: 'Configura JUSTTCG_API_KEY en el backend antes de sincronizar.',
     })
     return
   }
