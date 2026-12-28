@@ -13,6 +13,13 @@ async function fetchJson(path, options) {
   return data
 }
 
+function normalizeSearchText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('es-MX')
+}
+
 function StockControls({ product, onSave, onToggle, busy }) {
   const [priceMxn, setPriceMxn] = useState(product.price_mxn || '')
   const [quantity, setQuantity] = useState(product.quantity ?? 0)
@@ -364,6 +371,7 @@ function TcgAdmin({ onBack }) {
   const [saving, setSaving] = useState(false)
   const [syncStatus, setSyncStatus] = useState({ running: false, status: 'checking' })
   const [editingId, setEditingId] = useState(null)
+  const [referenceSearch, setReferenceSearch] = useState('')
   const [catalogForm, setCatalogForm] = useState({
     tcg: '',
     name: '',
@@ -372,6 +380,19 @@ function TcgAdmin({ onBack }) {
     description: '',
     imageUrl: '',
   })
+  const searchTerms = normalizeSearchText(referenceSearch).trim().split(/\s+/).filter(Boolean)
+  const visibleCatalog = searchTerms.length === 0
+    ? catalog
+    : catalog.filter((product) => {
+      const searchableText = normalizeSearchText([
+        product.name,
+        product.set_name,
+        product.product_type,
+        product.tcg_name,
+        product.external_product_id,
+      ].join(' '))
+      return searchTerms.every((term) => searchableText.includes(term))
+    })
 
   async function loadCatalog() {
     const data = await fetchJson('/api/admin/tcg/catalog')
@@ -689,13 +710,27 @@ function TcgAdmin({ onBack }) {
           <h2>Productos de referencia</h2>
           <span>Define el precio en MXN y las existencias. El stock se descuenta al iniciar el pago y se restaura si la reserva vence o falla.</span>
         </div>
+        <label className="tcg-reference-search">
+          <span>Buscar producto de referencia</span>
+          <input
+            aria-label="Buscar producto sellado de referencia"
+            autoComplete="off"
+            maxLength={100}
+            onChange={(event) => setReferenceSearch(event.target.value)}
+            placeholder="Nombre, edición, TCGCSV..."
+            type="search"
+            value={referenceSearch}
+          />
+        </label>
         {loading ? (
           <p className="tcg-admin-empty" role="status">Cargando catálogo...</p>
         ) : catalog.length === 0 ? (
           <p className="tcg-admin-empty">Aún no hay productos. Agrega el primero arriba.</p>
+        ) : visibleCatalog.length === 0 ? (
+          <p className="tcg-admin-empty" role="status">No se encontraron productos de referencia con ese filtro.</p>
         ) : (
           <div className="tcg-admin-products">
-            {catalog.map((product) => (
+            {visibleCatalog.map((product) => (
               <article className="tcg-admin-product" key={product.id}>
                 <div className="tcg-admin-product-image">
                   {product.image_url
