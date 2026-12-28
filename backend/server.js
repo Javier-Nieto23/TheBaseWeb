@@ -638,12 +638,21 @@ app.get('/api/admin/pokemon/catalog', requireAdmin, async (request, response) =>
             card.rarity,
             card.details,
             card.variants,
-            inventory.id AS inventory_id,
-            COALESCE(inventory.market_price, card.market_price) AS market_price,
-            inventory.quantity
+            card.market_price,
+            card.foil_price,
+            normal_inventory.id AS normal_inventory_id,
+            normal_inventory.quantity AS normal_quantity,
+            foil_inventory.id AS foil_inventory_id,
+            foil_inventory.quantity AS foil_quantity
           FROM public.pokemon_cards AS card
-          LEFT JOIN public.pokemon_inventory AS inventory
-            ON inventory.game = card.game AND inventory.uuid = card.uuid
+          LEFT JOIN public.pokemon_inventory AS normal_inventory
+            ON normal_inventory.game = card.game
+              AND normal_inventory.uuid = card.uuid
+              AND normal_inventory.foil = FALSE
+          LEFT JOIN public.pokemon_inventory AS foil_inventory
+            ON foil_inventory.game = card.game
+              AND foil_inventory.uuid = card.uuid
+              AND foil_inventory.foil = TRUE
           WHERE $1::text IS NULL OR card.name ILIKE $1 OR card.set_name ILIKE $1
             OR card.set_id ILIKE $1 OR card.number ILIKE $1
           ORDER BY card.name, card.set_name, card.number
@@ -668,53 +677,264 @@ app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response)
   const uuid = typeof request.body?.uuid === 'string'
     ? request.body.uuid.trim()
     : ''
-  const priceUsd = Number(request.body?.priceUsd)
+  const foil = request.body?.foil
   const quantity = request.body?.quantity
   if (
     !uuid ||
     uuid.length > 100 ||
-    !Number.isFinite(priceUsd) ||
-    priceUsd <= 0 ||
-    priceUsd > 100000000 ||
+    typeof foil !== 'boolean' ||
     !Number.isSafeInteger(quantity) ||
     quantity < 0 ||
     quantity > 1000000
   ) {
     response.status(400).json({
-      error: 'El precio debe ser mayor a $0 USD y la cantidad un entero entre 0 y 1,000,000.',
+      error: 'Selecciona una variante y una cantidad entera entre 0 y 1,000,000.',
     })
     return
   }
 
   try {
+    const catalogResult = await pool.query(
+      `
+        SELECT CASE WHEN $2::boolean THEN foil_price ELSE market_price END AS reference_price
+        FROM public.pokemon_cards
+        WHERE game = 'pokemon' AND uuid = $1
+      `,
+      [uuid, foil],
+    )
+    if (catalogResult.rows.length === 0) {
+      response.status(404).json({ error: 'No se encontró la carta Pokémon en el catálogo sincronizado.' })
+      return
+    }
+    if (catalogResult.rows[0].reference_price === null && quantity > 0) {
+      response.status(409).json({ error: 'La variante no tiene precio de referencia disponible en JustTCG.' })
+      return
+    }
+
     const result = await pool.query(
       `
         INSERT INTO public.pokemon_inventory (
           game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
           image_url, mtgjson_id, scryfall_id, rarity, details, variants, market_price,
-          foil_price, quantity
+          foil_price, foil, quantity
         )
         SELECT
           game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
-          image_url, mtgjson_id, scryfall_id, rarity, details, variants, $2, foil_price, $3
+          image_url, mtgjson_id, scryfall_id, rarity, details, variants,
+          market_price, foil_price, $2, $3
         FROM public.pokemon_cards
-        WHERE uuid = $1
-        ON CONFLICT (game, uuid) DO UPDATE
-        SET market_price = EXCLUDED.market_price,
+        WHERE game = 'pokemon' AND uuid = $1
+          AND (CASE WHEN $2 THEN foil_price ELSE market_price END IS NOT NULL OR $3 = 0)
+        ON CONFLICT (game, uuid, foil) DO UPDATE
+        SET card_id = EXCLUDED.card_id,
+          name = EXCLUDED.name,
+          set_id = EXCLUDED.set_id,
+          set_name = EXCLUDED.set_name,
+          number = EXCLUDED.number,
+          tcgplayer_id = EXCLUDED.tcgplayer_id,
+          image_url = EXCLUDED.image_url,
+          mtgjson_id = EXCLUDED.mtgjson_id,
+          scryfall_id = EXCLUDED.scryfall_id,
+          rarity = EXCLUDED.rarity,
+          details = EXCLUDED.details,
+          variants = EXCLUDED.variants,
+          market_price = EXCLUDED.market_price,
+          foil_price = EXCLUDED.foil_price,
           quantity = EXCLUDED.quantity,
           updated_at = CURRENT_TIMESTAMP
-        RETURNING id, uuid, market_price, quantity
+        RETURNING id, uuid, foil, market_price, foil_price, quantity
       `,
-      [uuid, priceUsd.toFixed(2), quantity],
+      [uuid, foil, quantity],
     )
     if (!result.rows[0]) {
-      response.status(404).json({ error: 'No se encontró la carta Pokémon en el catálogo sincronizado.' })
+      response.status(409).json({ error: 'La variante no tiene precio de referencia disponible en JustTCG.' })
       return
     }
     response.status(201).json({ item: result.rows[0] })
   } catch (error) {
     console.error('Pokémon inventory update failed:', error.message)
-    response.status(500).json({ error: 'No se pudo guardar el precio y las existencias Pokémon.' })
+    response.status(500).json({ error: 'No se pudieron guardar las existencias Pokémon.' })
+  }
+})
+
+app.get('/api/admin/magic/catalog', requireAdmin, async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+
+  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({ error: 'Usa una página y límite válidos y una búsqueda de hasta 100 caracteres.' })
+    return
+  }
+
+  const searchPattern = search.trim() ? `%${search.trim()}%` : null
+  const offset = (page - 1) * limit
+  try {
+    const [countResult, cardsResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT COUNT(*)::int AS total
+          FROM public.magic_cards AS card
+          WHERE card.tcg = 'Magic'
+            AND (
+              $1::text IS NULL
+              OR card.name ILIKE $1
+              OR card.set_name ILIKE $1
+              OR card.collector_number ILIKE $1
+              OR card.rarity ILIKE $1
+            )
+        `,
+        [searchPattern],
+      ),
+      pool.query(
+        `
+          SELECT
+            card.external_id,
+            card.name,
+            card.set_name,
+            card.collector_number,
+            card.rarity,
+            card.image_url,
+            card.image_small_url,
+            card.image_normal_url,
+            card.image_large_url,
+            card.market_price,
+            card.foil_price,
+            normal_inventory.id AS normal_inventory_id,
+            normal_inventory.quantity AS normal_quantity,
+            foil_inventory.id AS foil_inventory_id,
+            foil_inventory.quantity AS foil_quantity
+          FROM public.magic_cards AS card
+          LEFT JOIN public.magic_inventory AS normal_inventory
+            ON normal_inventory.tcg = card.tcg
+              AND normal_inventory.external_id = card.external_id
+              AND normal_inventory.foil = FALSE
+          LEFT JOIN public.magic_inventory AS foil_inventory
+            ON foil_inventory.tcg = card.tcg
+              AND foil_inventory.external_id = card.external_id
+              AND foil_inventory.foil = TRUE
+          WHERE card.tcg = 'Magic'
+            AND (
+              $1::text IS NULL
+              OR card.name ILIKE $1
+              OR card.set_name ILIKE $1
+              OR card.collector_number ILIKE $1
+              OR card.rarity ILIKE $1
+            )
+          ORDER BY card.name, card.set_name, card.collector_number
+          LIMIT $2 OFFSET $3
+        `,
+        [searchPattern, limit, offset],
+      ),
+    ])
+    response.json({
+      items: cardsResult.rows,
+      page,
+      limit,
+      total: countResult.rows[0].total,
+    })
+  } catch (error) {
+    console.error('Magic catalog query failed:', error.message)
+    response.status(500).json({ error: 'No se pudo cargar el catálogo de Magic.' })
+  }
+})
+
+app.post('/api/admin/magic/inventory', requireAdmin, async (request, response) => {
+  const externalId = typeof request.body?.externalId === 'string'
+    ? request.body.externalId.trim()
+    : ''
+  const foil = request.body?.foil
+  const quantity = request.body?.quantity
+  if (
+    !externalId ||
+    externalId.length > 100 ||
+    typeof foil !== 'boolean' ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > 1000000
+  ) {
+    response.status(400).json({
+      error: 'Selecciona una variante y una cantidad entera entre 0 y 1,000,000.',
+    })
+    return
+  }
+
+  try {
+    const catalogResult = await pool.query(
+      `
+        SELECT CASE WHEN $2::boolean THEN foil_price ELSE market_price END AS reference_price
+        FROM public.magic_cards
+        WHERE tcg = 'Magic' AND external_id = $1
+      `,
+      [externalId, foil],
+    )
+    if (catalogResult.rows.length === 0) {
+      response.status(404).json({ error: 'No se encontró la carta Magic en el catálogo sincronizado.' })
+      return
+    }
+    if (catalogResult.rows[0].reference_price === null && quantity > 0) {
+      response.status(409).json({ error: 'La variante no tiene precio de referencia disponible en Scryfall.' })
+      return
+    }
+
+    const result = await pool.query(
+      `
+        INSERT INTO public.magic_inventory (
+          tcg, external_id, name, card_name, set_code, expansion, set_name,
+          collector_number, series, rarity, mana_cost, type_line, oracle_text,
+          power, toughness, colors, color_identity, keywords, image_url,
+          image_small_url, image_normal_url, image_large_url, scryfall_uri,
+          released_at, market_price, foil_price, foil, quantity, updated_at
+        )
+        SELECT
+          tcg, external_id, name, card_name, set_code, expansion, set_name,
+          collector_number, series, rarity, mana_cost, type_line, oracle_text,
+          power, toughness, colors, color_identity, keywords, image_url,
+          image_small_url, image_normal_url, image_large_url, scryfall_uri,
+          released_at, market_price, foil_price, $2, $3, CURRENT_TIMESTAMP
+        FROM public.magic_cards
+        WHERE tcg = 'Magic'
+          AND external_id = $1
+          AND (CASE WHEN $2 THEN foil_price ELSE market_price END IS NOT NULL OR $3 = 0)
+        ON CONFLICT (tcg, external_id, foil) DO UPDATE
+        SET name = EXCLUDED.name,
+          card_name = EXCLUDED.card_name,
+          set_code = EXCLUDED.set_code,
+          expansion = EXCLUDED.expansion,
+          set_name = EXCLUDED.set_name,
+          collector_number = EXCLUDED.collector_number,
+          series = EXCLUDED.series,
+          rarity = EXCLUDED.rarity,
+          mana_cost = EXCLUDED.mana_cost,
+          type_line = EXCLUDED.type_line,
+          oracle_text = EXCLUDED.oracle_text,
+          power = EXCLUDED.power,
+          toughness = EXCLUDED.toughness,
+          colors = EXCLUDED.colors,
+          color_identity = EXCLUDED.color_identity,
+          keywords = EXCLUDED.keywords,
+          image_url = EXCLUDED.image_url,
+          image_small_url = EXCLUDED.image_small_url,
+          image_normal_url = EXCLUDED.image_normal_url,
+          image_large_url = EXCLUDED.image_large_url,
+          scryfall_uri = EXCLUDED.scryfall_uri,
+          released_at = EXCLUDED.released_at,
+          market_price = EXCLUDED.market_price,
+          foil_price = EXCLUDED.foil_price,
+          quantity = EXCLUDED.quantity,
+          updated_at = CURRENT_TIMESTAMP
+        RETURNING id, external_id, foil, market_price, foil_price, quantity
+      `,
+      [externalId, foil, quantity],
+    )
+    if (!result.rows[0]) {
+      response.status(409).json({ error: 'La variante no tiene precio de referencia disponible en Scryfall.' })
+      return
+    }
+    response.status(201).json({ item: result.rows[0] })
+  } catch (error) {
+    console.error('Magic inventory update failed:', error.message)
+    response.status(500).json({ error: 'No se pudieron guardar las existencias Magic.' })
   }
 })
 

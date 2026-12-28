@@ -38,6 +38,12 @@ ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.magic_inventory
 ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
 
+ALTER TABLE public.magic_inventory
+  DROP CONSTRAINT IF EXISTS magic_inventory_tcg_external_id_key;
+
+CREATE UNIQUE INDEX IF NOT EXISTS magic_inventory_tcg_external_id_foil_idx
+  ON public.magic_inventory (tcg, external_id, foil);
+
 CREATE TABLE IF NOT EXISTS public.magic_cards (
   id BIGSERIAL PRIMARY KEY,
   tcg VARCHAR(30) NOT NULL,
@@ -73,6 +79,17 @@ CREATE TABLE IF NOT EXISTS public.magic_cards (
 
 CREATE INDEX IF NOT EXISTS magic_cards_name_idx
   ON public.magic_cards (name);
+
+UPDATE public.magic_inventory AS inventory
+SET market_price = catalog.market_price,
+    foil_price = catalog.foil_price
+FROM public.magic_cards AS catalog
+WHERE inventory.tcg = catalog.tcg
+  AND inventory.external_id = catalog.external_id
+  AND (
+    inventory.market_price IS DISTINCT FROM catalog.market_price
+    OR inventory.foil_price IS DISTINCT FROM catalog.foil_price
+  );
 
 CREATE TABLE IF NOT EXISTS public.magic_catalog_sync (
   name VARCHAR(100) PRIMARY KEY,
@@ -280,8 +297,21 @@ ALTER TABLE public.pokemon_inventory
 CREATE UNIQUE INDEX IF NOT EXISTS pokemon_cards_game_uuid_idx
   ON public.pokemon_cards (game, uuid);
 
-CREATE UNIQUE INDEX IF NOT EXISTS pokemon_inventory_game_uuid_idx
-  ON public.pokemon_inventory (game, uuid);
+DROP INDEX IF EXISTS public.pokemon_inventory_game_uuid_idx;
+
+CREATE UNIQUE INDEX IF NOT EXISTS pokemon_inventory_game_uuid_foil_idx
+  ON public.pokemon_inventory (game, uuid, foil);
+
+UPDATE public.pokemon_inventory AS inventory
+SET market_price = catalog.market_price,
+    foil_price = catalog.foil_price
+FROM public.pokemon_cards AS catalog
+WHERE inventory.game = catalog.game
+  AND inventory.uuid = catalog.uuid
+  AND (
+    inventory.market_price IS DISTINCT FROM catalog.market_price
+    OR inventory.foil_price IS DISTINCT FROM catalog.foil_price
+  );
 
 DO $$
 BEGIN

@@ -132,6 +132,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
             <section aria-label="Artículos en el carrito" className="cart-items">
               {cartItems.map((item) => {
                 const name = getCardName(item)
+                const isSingle = item.inventory_type === 'card' || item.inventory_type === 'pokemon'
                 const unitPrice = getUnitMxnPrice(item)
                 const setName = item.set_name || item.set_id || item.expansion || item.set_code
                 const image = item.image_large_url
@@ -160,7 +161,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                         </p>
                         <h2>{name}</h2>
                         <span>
-                          {item.foil ? 'Foil · ' : ''}
+                          {isSingle ? `${item.foil ? 'Foil' : 'Normal'} · ` : ''}
                           {item.product_type || item.rarity || item.type_line || 'Carta individual'}
                         </span>
                       </div>

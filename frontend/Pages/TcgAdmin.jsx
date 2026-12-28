@@ -73,44 +73,92 @@ function StockControls({ product, onSave, onToggle, busy }) {
   )
 }
 
-function PokemonStockControls({ card, onSave, busy }) {
-  const [priceUsd, setPriceUsd] = useState(card.market_price || '')
-  const [quantity, setQuantity] = useState(card.quantity ?? 0)
+function formatReferencePrice(price) {
+  if (price === null || price === undefined || !Number.isFinite(Number(price))) {
+    return 'Sin precio de referencia'
+  }
+  return `$${Number(price).toFixed(2)} USD`
+}
+
+function VariantStockForm({
+  cardId,
+  foil,
+  inventoryId,
+  onSave,
+  price,
+  quantity,
+  saving,
+}) {
+  const [stock, setStock] = useState(quantity ?? 0)
+  const hasReferencePrice = price !== null
+    && price !== undefined
+    && Number.isFinite(Number(price))
 
   return (
     <form
-      className="pokemon-stock-form"
+      className="tcg-single-variant-form"
       onSubmit={(event) => {
         event.preventDefault()
-        onSave(card.uuid, priceUsd, Number(quantity))
+        onSave(cardId, foil, Number(stock))
       }}
     >
-      <label>
-        Precio USD
-        <input
-          min="0.01"
-          onChange={(event) => setPriceUsd(event.target.value)}
-          required
-          step="0.01"
-          type="number"
-          value={priceUsd}
-        />
-      </label>
+      <div className="tcg-single-variant-heading">
+        <strong>{foil ? 'Foil' : 'Normal'}</strong>
+        <span>{formatReferencePrice(price)}</span>
+      </div>
       <label>
         Existencias
         <input
+          max="1000000"
           min="0"
-          onChange={(event) => setQuantity(event.target.value)}
+          onChange={(event) => setStock(event.target.value)}
           required
           step="1"
           type="number"
-          value={quantity}
+          value={stock}
         />
       </label>
-      <button disabled={busy} type="submit">
-        {card.inventory_id ? 'Guardar stock' : 'Agregar al inventario'}
+      <button disabled={saving || (!hasReferencePrice && Number(stock) > 0)} type="submit">
+        {inventoryId ? 'Guardar' : 'Agregar'}
       </button>
     </form>
+  )
+}
+
+function SingleVariantStockControls({
+  cardId,
+  foilInventoryId,
+  foilPrice,
+  foilQuantity,
+  normalInventoryId,
+  normalPrice,
+  normalQuantity,
+  onSave,
+  saving,
+}) {
+  return (
+    <div className="tcg-single-stock-list">
+      <VariantStockForm
+        key={`${cardId}:normal:${normalQuantity ?? 0}`}
+        cardId={cardId}
+        foil={false}
+        inventoryId={normalInventoryId}
+        onSave={onSave}
+        price={normalPrice}
+        quantity={normalQuantity}
+        saving={saving}
+      />
+      <VariantStockForm
+        key={`${cardId}:foil:${foilQuantity ?? 0}`}
+        cardId={cardId}
+        foil
+        inventoryId={foilInventoryId}
+        onSave={onSave}
+        price={foilPrice}
+        quantity={foilQuantity}
+        saving={saving}
+      />
+    </div>
   )
 }
 
@@ -222,7 +270,7 @@ function PokemonCatalogPanel() {
     }
   }
 
-  async function saveInventory(uuid, priceUsd, quantity) {
+  async function saveInventory(uuid, foil, quantity) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -230,10 +278,10 @@ function PokemonCatalogPanel() {
       await fetchJson('/api/admin/pokemon/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uuid, priceUsd: Number(priceUsd), quantity }),
+        body: JSON.stringify({ uuid, foil, quantity }),
       })
       await loadCatalog()
-      setNotice('Precio en USD y existencias Pokémon guardados.')
+      setNotice(`Existencias de la variante ${foil ? 'Foil' : 'Normal'} guardadas.`)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -259,7 +307,7 @@ function PokemonCatalogPanel() {
         <p>SINGLES · POKÉMON</p>
         <h2>Catálogo de cartas Pokémon</h2>
         <span>
-          JustTCG Free permite 20 registros por solicitud, 100 solicitudes al día y 1,000 al mes. El backend procesa hasta 25 páginas diarias, guarda el offset para reanudar la carga y después consulta cambios recientes. La lista de juegos también consume una solicitud al iniciar el proceso. Los precios Near Mint normal y foil son referencias; define el precio USD y las existencias para publicar cada carta.
+          JustTCG Free permite 20 registros por solicitud, 100 solicitudes al día y 1,000 al mes. El backend procesa hasta 25 páginas diarias, guarda el offset para reanudar la carga y después consulta cambios recientes. La lista de juegos también consume una solicitud al iniciar el proceso. Los precios Near Mint normal y foil son referencias; las existencias de cada variante se administran por separado.
           {sync.lastSyncedAt
             ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} registros procesados).`
             : ' El catálogo aún no se ha sincronizado.'}
@@ -330,13 +378,190 @@ function PokemonCatalogPanel() {
                 <div className="tcg-admin-product-details">
                   <p>{card.set_name || 'Pokémon TCG'} · {card.rarity || 'Rareza sin dato'}</p>
                   <h3>{card.name}</h3>
-                  <span>
-                    {card.number || card.card_id || card.uuid}
-                    {card.market_price ? ` · Precio actual: $${Number(card.market_price).toFixed(2)} USD` : ''}
-                    {card.inventory_id ? ` · En inventario: ${card.quantity}` : ' · Aún no agregada al inventario'}
-                  </span>
+                  <span>{card.number || card.card_id || card.uuid}</span>
                 </div>
-                <PokemonStockControls card={card} busy={saving} onSave={saveInventory} />
+                <SingleVariantStockControls
+                  cardId={card.uuid}
+                  foilInventoryId={card.foil_inventory_id}
+                  foilPrice={card.foil_price}
+                  foilQuantity={card.foil_quantity}
+                  normalInventoryId={card.normal_inventory_id}
+                  normalPrice={card.market_price}
+                  normalQuantity={card.normal_quantity}
+                  onSave={saveInventory}
+                  saving={saving}
+                />
+              </article>
+            ))}
+          </div>
+          {total > pageSize && (
+            <div className="pokemon-catalog-pagination">
+              <button disabled={loading || page <= 1} onClick={() => changePage(page - 1)} type="button">
+                Anterior
+              </button>
+              <span>Página {page} de {Math.ceil(total / pageSize)}</span>
+              <button
+                disabled={loading || page >= Math.ceil(total / pageSize)}
+                onClick={() => changePage(page + 1)}
+                type="button"
+              >
+                Siguiente
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function MagicCatalogPanel() {
+  const pageSize = 12
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
+  const [catalog, setCatalog] = useState([])
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  async function loadCatalog(searchTerm = appliedSearch, pageNumber = page) {
+    const parameters = new URLSearchParams({
+      page: String(pageNumber),
+      limit: String(pageSize),
+    })
+    if (searchTerm.trim()) parameters.set('search', searchTerm.trim())
+    const data = await fetchJson(`/api/admin/magic/catalog?${parameters}`)
+    setCatalog(data.items)
+    setTotal(data.total)
+    setPage(data.page)
+  }
+
+  useEffect(() => {
+    let active = true
+    async function loadInitialCatalog() {
+      try {
+        const data = await fetchJson(`/api/admin/magic/catalog?limit=${pageSize}`)
+        if (!active) return
+        setCatalog(data.items)
+        setTotal(data.total)
+        setPage(data.page)
+      } catch (requestError) {
+        if (active) setError(requestError.message)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    loadInitialCatalog()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function searchCatalog(event) {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(search, 1)
+      setAppliedSearch(search)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function changePage(nextPage) {
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(appliedSearch, nextPage)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function saveInventory(externalId, foil, quantity) {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await fetchJson('/api/admin/magic/inventory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ externalId, foil, quantity }),
+      })
+      await loadCatalog()
+      setNotice(`Existencias de la variante ${foil ? 'Foil' : 'Normal'} guardadas.`)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="tcg-admin-panel">
+      <div className="tcg-admin-panel-heading">
+        <p>SINGLES · MAGIC</p>
+        <h2>Catálogo de cartas Magic</h2>
+        <span>
+          Administra por separado las existencias normales y foil. Cada variante usa el precio de referencia correspondiente de Scryfall.
+        </span>
+      </div>
+      {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
+      {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
+      <div className="pokemon-catalog-actions">
+        <form className="pokemon-catalog-search" onSubmit={searchCatalog}>
+          <input
+            aria-label="Buscar carta Magic"
+            maxLength={100}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Buscar carta o expansión"
+            value={search}
+          />
+          <button disabled={loading} type="submit">Buscar</button>
+        </form>
+      </div>
+      <p className="pokemon-catalog-count">
+        {loading ? 'Cargando catálogo...' : `${total} cartas de referencia`}
+      </p>
+      {loading ? (
+        <p className="tcg-admin-empty" role="status">Cargando cartas Magic...</p>
+      ) : catalog.length === 0 ? (
+        <p className="tcg-admin-empty">No se encontraron cartas; sincroniza el catálogo o prueba otra búsqueda.</p>
+      ) : (
+        <>
+          <div className="pokemon-catalog-list">
+            {catalog.map((card) => (
+              <article className="pokemon-catalog-item" key={card.external_id}>
+                <div className="tcg-admin-product-image">
+                  {card.image_normal_url || card.image_url
+                    ? <img alt="" loading="lazy" src={card.image_normal_url || card.image_url} />
+                    : <span>Sin imagen</span>}
+                </div>
+                <div className="tcg-admin-product-details">
+                  <p>{card.set_name || 'Magic: The Gathering'} · {card.rarity || 'Rareza sin dato'}</p>
+                  <h3>{card.name}</h3>
+                  <span>{card.collector_number || card.external_id}</span>
+                </div>
+                <SingleVariantStockControls
+                  cardId={card.external_id}
+                  foilInventoryId={card.foil_inventory_id}
+                  foilPrice={card.foil_price}
+                  foilQuantity={card.foil_quantity}
+                  normalInventoryId={card.normal_inventory_id}
+                  normalPrice={card.market_price}
+                  normalQuantity={card.normal_quantity}
+                  onSave={saveInventory}
+                  saving={saving}
+                />
               </article>
             ))}
           </div>
@@ -583,7 +808,7 @@ function TcgAdmin({ onBack }) {
         <p>THE BASE · ADMINISTRACIÓN</p>
         <h1>Administración de inventario TCG</h1>
         <span>
-          Administra las cartas Pokémon sincronizadas desde JustTCG y el catálogo de productos sellados de Magic.
+          Administra las variantes normales y foil de Singles Pokémon y Magic, además del catálogo de productos sellados.
         </span>
       </header>
 
@@ -596,6 +821,7 @@ function TcgAdmin({ onBack }) {
       {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
 
       <PokemonCatalogPanel />
+      <MagicCatalogPanel />
 
       <section className="tcg-admin-panel">
         <div className="tcg-admin-panel-heading">

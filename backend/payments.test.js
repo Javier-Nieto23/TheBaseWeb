@@ -233,6 +233,73 @@ test('checkout uses the foil price and records the inventory foil flag', async (
   assert.equal(orderItemInsert.values[9], true)
 })
 
+test('checkout charges and reserves normal and foil inventory as separate offers', async () => {
+  const pool = makePool({
+    inventoryRows: [
+      {
+        id: '51',
+        name: 'Variant card',
+        card_name: 'Variant card',
+        market_price: '2.00',
+        foil_price: '5.00',
+        foil: false,
+        quantity: 2,
+      },
+      {
+        id: '52',
+        name: 'Variant card',
+        card_name: 'Variant card',
+        market_price: '2.00',
+        foil_price: '5.00',
+        foil: true,
+        quantity: 1,
+      },
+    ],
+  })
+  const providerCalls = []
+  const payments = new Payments({
+    pool,
+    accessToken: 'test-access-token',
+    banxicoToken: 'test-banxico-token',
+    fetchImplementation: async (url, options) => {
+      providerCalls.push({ url, options })
+      if (url.includes('banxico.org.mx')) {
+        return providerResponse({
+          bmx: { series: [{ datos: [{ dato: '20', fecha: '17/06/2026' }] }] },
+        })
+      }
+      return providerResponse({
+        id: 'preference-variants',
+        sandbox_init_point: 'https://sandbox.mercadopago.com.mx/checkout/variants',
+      })
+    },
+  })
+
+  const result = await payments.createCheckout(
+    { id: 7, email: 'player@example.com' },
+    {
+      items: [
+        { id: '51', quantity: 1 },
+        { id: '52', quantity: 1 },
+      ],
+    },
+  )
+
+  const preference = JSON.parse(providerCalls[1].options.body)
+  const itemInserts = pool.statements.filter(({ sql }) => (
+    sql.includes('INSERT INTO public.payment_order_items')
+  ))
+  const stockUpdates = pool.statements.filter(({ sql }) => (
+    sql.includes('UPDATE public.magic_inventory') && sql.includes('quantity = quantity - $1')
+  ))
+
+  assert.equal(result.totalUsd, '7.00')
+  assert.equal(result.totalMxn, '140.00')
+  assert.deepEqual(preference.items.map((item) => item.unit_price), [40, 100])
+  assert.deepEqual(itemInserts.map(({ values }) => values[9]), [false, true])
+  assert.deepEqual(stockUpdates.map(({ values }) => values[1]), [51, 52])
+})
+
 test('checkout charges 10 MXN per unit below 1 USD and converts prices from 1 USD', async () => {
   const pool = makePool({
     inventoryRows: [

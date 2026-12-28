@@ -171,6 +171,25 @@ async function upsertScryfallCards(client, cards) {
   )
 }
 
+async function syncInventoryPrices(client, cards) {
+  const externalIds = cards.map((card) => card.id)
+  if (externalIds.length === 0) return
+
+  await client.query(
+    `
+      UPDATE public.magic_inventory AS inventory
+      SET market_price = catalog.market_price,
+          foil_price = catalog.foil_price,
+          updated_at = CURRENT_TIMESTAMP
+      FROM public.magic_cards AS catalog
+      WHERE inventory.tcg = catalog.tcg
+        AND inventory.external_id = catalog.external_id
+        AND catalog.external_id = ANY($1::varchar[])
+    `,
+    [externalIds],
+  )
+}
+
 export async function syncMagicCatalog(pool, { fetchImplementation = fetch } = {}) {
   const client = await pool.connect()
   let lockAcquired = false
@@ -217,6 +236,7 @@ export async function syncMagicCatalog(pool, { fetchImplementation = fetch } = {
       await client.query('BEGIN')
       try {
         await upsertScryfallCards(client, data.data)
+        await syncInventoryPrices(client, data.data)
         await client.query('COMMIT')
       } catch (error) {
         await client.query('ROLLBACK')

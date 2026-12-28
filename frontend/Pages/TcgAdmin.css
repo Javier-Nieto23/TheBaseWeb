@@ -77,7 +77,6 @@
 }
 
 .pokemon-catalog-search button,
-.pokemon-stock-form button,
 .pokemon-catalog-pagination button {
   min-height: 40px;
   padding: 0 14px;
@@ -90,7 +89,6 @@
 }
 
 .pokemon-catalog-search button:disabled,
-.pokemon-stock-form button:disabled,
 .pokemon-catalog-pagination button:disabled {
   cursor: wait;
   opacity: .6;
@@ -111,43 +109,73 @@
   background: rgba(0, 0, 0, .17);
 }
 
-.pokemon-stock-form {
+.tcg-single-stock-list {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 9px;
+  gap: 8px;
 }
 
-.pokemon-stock-form label {
-  display: flex;
-  width: 95px;
-  flex-direction: column;
+.tcg-single-variant-form {
+  display: grid;
+  min-width: 0;
+  flex: 1;
   gap: 7px;
-  color: #d3d3d3;
+  padding: 9px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(0, 0, 0, .22);
+}
+
+.tcg-single-variant-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 30px;
   font-size: 10px;
 }
 
-.pokemon-stock-form input {
+.tcg-single-variant-heading span {
+  color: #d4c38e;
+  font-size: 9px;
+}
+
+.tcg-single-variant-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #d3d3d3;
+  font-size: 9px;
+}
+
+.tcg-single-variant-form input {
   width: 100%;
-  min-height: 36px;
-  padding: 8px;
+  min-height: 33px;
+  padding: 7px;
   border: 1px solid rgba(255, 255, 255, .17);
   color: #f5f5f5;
   background: #111;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
 }
 
-.pokemon-stock-form input:focus,
+.tcg-single-variant-form input:focus,
 .pokemon-catalog-search input:focus {
   outline: 1px solid #e50914;
   border-color: #e50914;
 }
 
-.pokemon-stock-form button {
-  min-height: 36px;
-  padding: 0 10px;
+.tcg-single-variant-form button {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid #e50914;
+  color: #fff;
+  background: #e50914;
+  cursor: pointer;
   font-size: 9px;
+  font-weight: 600;
+}
+
+.tcg-single-variant-form button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
 }
 
 .pokemon-catalog-pagination {
@@ -454,7 +482,7 @@
     grid-template-columns: 60px minmax(0, 1fr);
   }
 
-  .pokemon-stock-form {
+  .tcg-single-stock-list {
     grid-column: 1 / -1;
   }
 }
@@ -509,16 +537,12 @@
     width: 52px;
   }
 
-  .pokemon-stock-form {
-    align-items: stretch;
+  .tcg-single-stock-list {
+    gap: 7px;
   }
 
-  .pokemon-stock-form label {
-    width: calc(50% - 5px);
-  }
-
-  .pokemon-stock-form button {
-    width: 100%;
+  .tcg-single-variant-form {
+    padding: 8px;
   }
 
   .pokemon-catalog-pagination {

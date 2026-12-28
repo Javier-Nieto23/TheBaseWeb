@@ -714,6 +714,21 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
           AND inventory.image_url IS DISTINCT FROM catalog.image_url
       `,
     )
+    await client.query(
+      `
+        UPDATE public.pokemon_inventory AS inventory
+        SET market_price = catalog.market_price,
+            foil_price = catalog.foil_price,
+            updated_at = CURRENT_TIMESTAMP
+        FROM public.pokemon_cards AS catalog
+        WHERE inventory.game = catalog.game
+          AND inventory.uuid = catalog.uuid
+          AND (
+            inventory.market_price IS DISTINCT FROM catalog.market_price
+            OR inventory.foil_price IS DISTINCT FROM catalog.foil_price
+          )
+      `,
+    )
   }
 
   async upsertCards(client, cards) {
@@ -736,6 +751,7 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
             rarity = catalog.rarity,
             details = catalog.details,
             variants = catalog.variants,
+            market_price = catalog.market_price,
             foil_price = catalog.foil_price,
             updated_at = CURRENT_TIMESTAMP
         FROM public.pokemon_cards AS catalog
@@ -764,11 +780,11 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
           HAVING COUNT(*) = 1
         ),
         inventory_matches AS (
-          SELECT tcgplayer_id
+          SELECT tcgplayer_id, foil
           FROM public.pokemon_inventory
           WHERE LOWER(game) = 'pokemon'
             AND tcgplayer_id = ANY($1::varchar[])
-          GROUP BY tcgplayer_id
+          GROUP BY tcgplayer_id, foil
           HAVING COUNT(*) = 1
         )
         UPDATE public.pokemon_inventory AS inventory
@@ -785,10 +801,11 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
             rarity = catalog.rarity,
             details = catalog.details,
             variants = catalog.variants,
+            market_price = catalog.market_price,
             foil_price = catalog.foil_price,
             updated_at = CURRENT_TIMESTAMP
         FROM catalog_matches AS matched
-        JOIN inventory_matches USING (tcgplayer_id)
+        JOIN inventory_matches USING (tcgplayer_id, foil)
         JOIN public.pokemon_cards AS catalog
           ON catalog.game = 'pokemon'
           AND catalog.uuid = matched.uuid
@@ -800,6 +817,7 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
             FROM public.pokemon_inventory AS collision
             WHERE collision.game = catalog.game
               AND collision.uuid = catalog.uuid
+              AND collision.foil = inventory.foil
               AND collision.id <> inventory.id
           )
       `,

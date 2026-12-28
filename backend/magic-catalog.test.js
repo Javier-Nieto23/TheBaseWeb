@@ -54,6 +54,9 @@ test('catalog sync upserts Scryfall pages and marks successful completion', asyn
 
   const result = await syncMagicCatalog(pool, { fetchImplementation })
   const cardInserts = pool.statements.filter(({ sql }) => sql.includes('INSERT INTO public.magic_cards'))
+  const inventoryPriceUpdates = pool.statements.filter(({ sql }) => (
+    sql.includes('UPDATE public.magic_inventory AS inventory')
+  ))
   const syncStateInsert = pool.statements.find(({ sql }) => (
     sql.includes('INSERT INTO public.magic_catalog_sync')
   ))
@@ -62,6 +65,8 @@ test('catalog sync upserts Scryfall pages and marks successful completion', asyn
   assert.equal(urls.length, 2)
   assert.equal(new URL(urls[0]).searchParams.get('per_page'), '175')
   assert.equal(cardInserts.length, 2)
+  assert.equal(inventoryPriceUpdates.length, 2)
+  assert.ok(inventoryPriceUpdates[0].sql.includes('foil_price = catalog.foil_price'))
   assert.ok(cardInserts[0].values.includes('2.50'))
   assert.ok(syncStateInsert)
 })

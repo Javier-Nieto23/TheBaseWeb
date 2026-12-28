@@ -215,7 +215,13 @@ test('JustTCG lists games first, then imports only Pokémon cards and maps price
       && sql.includes('catalog.image_url')
   )))
   assert.ok(pool.statements.some(({ sql }) => (
-    sql.includes('UPDATE public.pokemon_inventory') && sql.includes('catalog_matches')
+    sql.includes('market_price = catalog.market_price')
+      && sql.includes('foil_price = catalog.foil_price')
+  )))
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('UPDATE public.pokemon_inventory')
+      && sql.includes('catalog_matches')
+      && sql.includes('inventory_matches USING (tcgplayer_id, foil)')
   )))
   assert.ok(pool.statements.some(({ sql }) => sql.includes("DELETE FROM public.pokemon_cards AS stale")))
   assert.ok(pool.statements.some(({ sql, values }) => (

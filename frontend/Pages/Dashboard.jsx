@@ -205,7 +205,9 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
   const quantity =
     Number.isSafeInteger(card.quantity) && card.quantity >= 0 ? card.quantity : null
   const isOutOfStock = quantity === 0
-  const atStockLimit = quantity === null || cartQuantity >= quantity
+  const isSingle = card.inventory_type === 'card' || card.inventory_type === 'pokemon'
+  const hasPrice = price !== null && Number.isFinite(price)
+  const atStockLimit = quantity === null || cartQuantity >= quantity || !hasPrice
 
   return (
     <article className="product-card">
@@ -214,15 +216,17 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
         <span className="product-badge">
           {isOutOfStock
             ? 'AGOTADA'
-            : card.foil
-              ? 'FOIL'
-              : card.product_type || card.rarity || card.tcg_name || card.tcg || 'CARTA'}
+            : isSingle
+              ? card.foil ? 'FOIL' : 'NORMAL'
+              : card.product_type || card.rarity || card.tcg_name || card.tcg || 'PRODUCTO'}
         </span>
         <button
           aria-label={
             isOutOfStock
               ? `${name}, agotada`
-              : atStockLimit
+              : !hasPrice
+                ? `Precio no disponible para ${name}`
+                : atStockLimit
                 ? `Límite de existencias alcanzado para ${name}`
                 : `Agregar ${name} al carrito`
           }
