@@ -901,7 +901,7 @@ h2 em,
   background: var(--gold);
 }
 
-.singles-game-select {
+.inventory-game-select {
   display: none;
   align-items: center;
   gap: 9px;
@@ -911,7 +911,7 @@ h2 em,
   letter-spacing: .04em;
 }
 
-.singles-game-select select {
+.inventory-game-select select {
   min-width: 170px;
   padding: 8px 30px 8px 10px;
   border: 1px solid var(--line);
@@ -923,7 +923,7 @@ h2 em,
   cursor: pointer;
 }
 
-.singles-game-select select:focus {
+.inventory-game-select select:focus {
   outline: 1px solid var(--gold);
   border-color: var(--gold);
 }
@@ -935,7 +935,7 @@ h2 em,
 }
 
 /*
- * The secondary selector remains in the product filters on touch-sized layouts,
+ * The game selector remains in the product filters on touch-sized layouts,
  * where the horizontally scrollable navigation cannot host an unclipped popover.
  */
 @media (max-width: 860px) {
@@ -943,7 +943,7 @@ h2 em,
     display: none !important;
   }
 
-  .singles-game-select {
+  .inventory-game-select {
     display: flex;
   }
 }
@@ -2199,12 +2199,12 @@ h2 em,
     font-size: 9px;
   }
 
-  .singles-game-select {
+  .inventory-game-select {
     width: 100%;
     padding-bottom: 5px;
   }
 
-  .singles-game-select select {
+  .inventory-game-select select {
     min-width: 0;
     flex: 1;
   }

@@ -723,6 +723,7 @@ app.get('/api/sealed-products', async (request, response) => {
   const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
   const search = request.query.search === undefined ? '' : request.query.search
   const category = request.query.category === undefined ? '' : request.query.category
+  const tcg = request.query.tcg === undefined ? '' : request.query.tcg
 
   if (
     page === null
@@ -730,9 +731,10 @@ app.get('/api/sealed-products', async (request, response) => {
     || typeof search !== 'string'
     || search.length > 100
     || (category !== '' && category !== 'commander')
+    || (tcg !== '' && tcg !== 'magic' && tcg !== 'pokemon')
   ) {
     response.status(400).json({
-      error: 'Use positive page and limit values, a search up to 100 characters, and a supported category.',
+      error: 'Use positive page and limit values, a search up to 100 characters, and supported category and TCG filters.',
     })
     return
   }
@@ -761,6 +763,10 @@ app.get('/api/sealed-products', async (request, response) => {
         OR catalog.description ILIKE $${queryParameters.length}
       )
     `
+  }
+  if (tcg) {
+    queryParameters.push(tcg === 'pokemon' ? 'pokemon' : '1')
+    whereClause += ` AND catalog.tcg = $${queryParameters.length}`
   }
 
   const limitParameter = queryParameters.length + 1

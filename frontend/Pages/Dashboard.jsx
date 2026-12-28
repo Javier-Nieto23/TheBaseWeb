@@ -95,7 +95,15 @@ const heroCards = [
   { id: 'pikachu', name: 'Pikachu', image: pikachuCard },
 ]
 
-async function fetchInventoryPage(search, page, signal, productType, productCategory, cardGame) {
+async function fetchInventoryPage(
+  search,
+  page,
+  signal,
+  productType,
+  productCategory,
+  cardGame,
+  sealedGame,
+) {
   const parameters = new URLSearchParams({
     page: String(page),
     limit: String(inventoryPageSize),
@@ -106,6 +114,9 @@ async function fetchInventoryPage(search, page, signal, productType, productCate
   }
   if (productType === 'sealed' && productCategory) {
     parameters.set('category', productCategory)
+  }
+  if (productType === 'sealed') {
+    parameters.set('tcg', sealedGame)
   }
   const endpoint = productType === 'sealed'
     ? '/api/sealed-products'
@@ -264,9 +275,11 @@ function Dashboard({
   const [query, setQuery] = useState('')
   const [productType, setProductType] = useState('cards')
   const [cardGame, setCardGame] = useState('magic')
+  const [sealedGame, setSealedGame] = useState('magic')
   const [productCategory, setProductCategory] = useState('')
   const [frontCardIndex, setFrontCardIndex] = useState(1)
   const [isSinglesMenuDismissed, setIsSinglesMenuDismissed] = useState(false)
+  const [isSealedMenuDismissed, setIsSealedMenuDismissed] = useState(false)
   const [notice, setNotice] = useState('')
   const [inventoryCards, setInventoryCards] = useState([])
   const [inventoryTotal, setInventoryTotal] = useState(0)
@@ -309,6 +322,7 @@ function Dashboard({
           activeProductType,
           activeProductCategory,
           cardGame,
+          sealedGame,
         )
         setInventoryCards(data.items)
         setInventoryTotal(data.total)
@@ -335,6 +349,7 @@ function Dashboard({
     activeProductType,
     productCategory,
     cardGame,
+    sealedGame,
     productType,
     query,
     reloadInventory,
@@ -374,6 +389,18 @@ function Dashboard({
     setInventoryError('')
   }
 
+  function selectSealedGame(nextSealedGame) {
+    if (sealedGame === nextSealedGame) return
+    loadMoreController.current?.abort()
+    setSealedGame(nextSealedGame)
+    setInventoryPage(1)
+    setInventoryLoading(true)
+    setInventoryCards([])
+    setInventoryTotal(0)
+    setLoadingMore(false)
+    setInventoryError('')
+  }
+
   async function loadMoreCards() {
     const controller = new AbortController()
     const nextPage = inventoryPage + 1
@@ -390,6 +417,7 @@ function Dashboard({
         activeProductType,
         activeProductCategory,
         cardGame,
+        sealedGame,
       )
       setInventoryCards((currentCards) => [...currentCards, ...data.items])
       setInventoryPage(data.page)
@@ -473,7 +501,47 @@ function Dashboard({
               </button>
             </div>
           </div>
-          <a href="#productos" onClick={() => selectProductType('sealed')}>Producto sellado</a>
+          <div
+            className={`nav-dropdown${isSealedMenuDismissed ? ' is-dismissed' : ''}`}
+            onMouseLeave={() => setIsSealedMenuDismissed(false)}
+            onFocus={() => setIsSealedMenuDismissed(false)}
+          >
+            <a
+              href="#productos"
+              onClick={() => {
+                setIsSealedMenuDismissed(true)
+                selectProductType('sealed')
+              }}
+            >
+              Producto sellado
+            </a>
+            <div className="nav-dropdown-menu" aria-label="Elegir juego de producto sellado">
+              <button
+                aria-pressed={sealedGame === 'magic'}
+                onClick={() => {
+                  setIsSealedMenuDismissed(true)
+                  selectProductType('sealed')
+                  selectSealedGame('magic')
+                  document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+                type="button"
+              >
+                Magic: The Gathering
+              </button>
+              <button
+                aria-pressed={sealedGame === 'pokemon'}
+                onClick={() => {
+                  setIsSealedMenuDismissed(true)
+                  selectProductType('sealed')
+                  selectSealedGame('pokemon')
+                  document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+                type="button"
+              >
+                Pokémon
+              </button>
+            </div>
+          </div>
           <a href="#horarios">Horarios</a>
           <a href="#comunidad">Comunidad</a>
         </nav>
@@ -706,19 +774,21 @@ function Dashboard({
                 Sellado
               </button>
             </div>
-            {activeProductType !== 'sealed' && (
-              <label className="singles-game-select">
-                <span>Singles de</span>
-                <select
-                  aria-label="Selecciona el TCG de Singles"
-                  onChange={(event) => selectCardGame(event.target.value)}
-                  value={cardGame}
-                >
-                  <option value="magic">Magic: The Gathering</option>
-                  <option value="pokemon">Pokémon</option>
-                </select>
-              </label>
-            )}
+            <label className="inventory-game-select">
+              <span>{activeProductType === 'sealed' ? 'Producto sellado de' : 'Singles de'}</span>
+              <select
+                aria-label={`Selecciona el TCG de ${activeProductType === 'sealed' ? 'producto sellado' : 'Singles'}`}
+                onChange={(event) => (
+                  activeProductType === 'sealed'
+                    ? selectSealedGame(event.target.value)
+                    : selectCardGame(event.target.value)
+                )}
+                value={activeProductType === 'sealed' ? sealedGame : cardGame}
+              >
+                <option value="magic">Magic: The Gathering</option>
+                <option value="pokemon">Pokémon</option>
+              </select>
+            </label>
             <span aria-live="polite" className="result-count">
               {inventoryLoading
                 ? 'Cargando productos...'
