@@ -44,6 +44,33 @@ function getTcgplayerImageUrl(value) {
     : null
 }
 
+function hasNoCardMetadata(card) {
+  return !asText(card?.rarity)
+    && (!asText(card?.number) || asText(card.number).toLowerCase() === 'n/a')
+}
+
+function isSealedProduct(card) {
+  if (typeof card?.name !== 'string' || !hasNoCardMetadata(card)) return false
+
+  const miscellaneousSet = normalizeGameName(card.set_name) === 'miscellaneous cards & products'
+  const productName = /\b(collection|tin|booster|elite trainer|trainer box|bundle|blister|display|deck|box set|build\s*(?:&|and)\s*battle|promo box)\b/i
+    .test(card.name)
+  return miscellaneousSet || productName
+}
+
+function getSealedProductType(name) {
+  if (/\b(?:elite trainer box|trainer box|etb)\b/i.test(name)) return 'Elite Trainer Box'
+  if (/\bbooster\s*(?:box|display)\b/i.test(name)) return 'Booster Box'
+  if (/\bbooster\b/i.test(name)) return 'Booster Pack'
+  if (/\btin\b/i.test(name)) return 'Tin'
+  if (/\b(?:collection|bundle)\b/i.test(name)) return 'Collection'
+  if (/\b(?:deck|build\s*(?:&|and)\s*battle)\b/i.test(name)) return 'Deck'
+  if (/\bblister\b/i.test(name)) return 'Blister'
+  if (/\bdisplay\b/i.test(name)) return 'Display'
+  if (/\bbox\b/i.test(name)) return 'Box'
+  return 'Sealed product'
+}
+
 function normalizeGameName(value) {
   return typeof value === 'string'
     ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
@@ -131,6 +158,14 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
       }
 
       await this.backfillImages(client)
+      await client.query('BEGIN')
+      try {
+        await this.moveLegacySealedProducts(client)
+        await client.query('COMMIT')
+      } catch (error) {
+        await client.query('ROLLBACK')
+        throw error
+      }
       await client.query(
         `
           INSERT INTO public.pokemon_catalog_sync (
@@ -223,7 +258,11 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
         const nextCardsProcessed = cardsProcessed + result.cards.length
         await client.query('BEGIN')
         try {
-          await this.upsertCards(client, result.cards)
+          const sealedProducts = result.cards.filter(isSealedProduct)
+          const cards = result.cards.filter((card) => !isSealedProduct(card))
+          await this.upsertCards(client, cards)
+          await this.upsertSealedProducts(client, sealedProducts)
+          await this.deleteMovedSealedProducts(client, sealedProducts)
           if (completed && mode === 'initial' && total > 0) {
             await client.query(
               `
@@ -526,6 +565,130 @@ export class JustTcgPokemonCatalog extends AbstractCardCatalog {
       getMarketPrice(variants, false),
       getMarketPrice(variants, true),
     ]
+  }
+
+  async upsertSealedProducts(client, products) {
+    for (const product of products) {
+      const name = asText(product?.name)
+      const gameName = normalizeGameName(product?.game)
+      if (!name || !gameName.startsWith('pokemon')) {
+        throw new Error('JustTCG returned a sealed product without a Pokémon game or name.')
+      }
+
+      const tcgplayerId = asText(product.tcgplayerId)
+      const externalProductId = tcgplayerId && /^\d+$/.test(tcgplayerId)
+        ? tcgplayerId
+        : null
+      const variants = Array.isArray(product.variants) ? product.variants : []
+      const values = [
+        'pokemon',
+        'Pokémon',
+        externalProductId,
+        asText(product.set_name),
+        name,
+        asText(product.set_name),
+        getSealedProductType(name),
+        asText(product.details),
+        asText(product.image_url) || getTcgplayerImageUrl(tcgplayerId),
+        getMarketPrice(variants, false),
+      ]
+      const insert = `
+        INSERT INTO public.tcg_sealed_catalog (
+          tcg, tcg_name, external_product_id, group_name, name, set_name,
+          product_type, description, image_url, market_price_usd,
+          source_active, last_seen_at, updated_at
+        )
+      `
+      const assignments = `
+        tcg_name = EXCLUDED.tcg_name,
+        group_name = EXCLUDED.group_name,
+        name = EXCLUDED.name,
+        set_name = EXCLUDED.set_name,
+        product_type = EXCLUDED.product_type,
+        description = EXCLUDED.description,
+        image_url = EXCLUDED.image_url,
+        market_price_usd = EXCLUDED.market_price_usd,
+        source_active = TRUE,
+        last_seen_at = CURRENT_TIMESTAMP,
+        updated_at = CURRENT_TIMESTAMP
+      `
+
+      if (externalProductId) {
+        await client.query(
+          `${insert}
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+           ON CONFLICT (tcg, external_product_id)
+             WHERE external_product_id IS NOT NULL
+           DO UPDATE SET ${assignments}`,
+          values,
+        )
+      } else {
+        await client.query(
+          `${insert}
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+           WHERE NOT EXISTS (
+             SELECT 1
+             FROM public.tcg_sealed_catalog
+             WHERE tcg = $1 AND external_product_id IS NULL AND name = $5
+           )`,
+          values,
+        )
+      }
+    }
+  }
+
+  async deleteMovedSealedProducts(client, products) {
+    const uuids = products.map((product) => asText(product?.uuid)).filter(Boolean)
+    if (uuids.length === 0) return
+
+    await client.query(
+      `
+        DELETE FROM public.pokemon_cards AS catalog
+        WHERE catalog.game = 'pokemon'
+          AND catalog.uuid = ANY($1::varchar[])
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.pokemon_inventory AS inventory
+            WHERE inventory.game = catalog.game
+              AND inventory.uuid = catalog.uuid
+          )
+      `,
+      [uuids],
+    )
+  }
+
+  async moveLegacySealedProducts(client) {
+    const result = await client.query(
+      `
+        SELECT
+          uuid,
+          name,
+          game,
+          set_name,
+          number,
+          tcgplayer_id AS "tcgplayerId",
+          image_url,
+          rarity,
+          details,
+          market_price,
+          variants
+        FROM public.pokemon_cards
+        WHERE game = 'pokemon'
+          AND (
+            (
+              LOWER(COALESCE(set_name, '')) = 'miscellaneous cards & products'
+              AND rarity IS NULL
+              AND (number IS NULL OR LOWER(number) = 'n/a')
+            )
+            OR name ~* '\\m(collection|tin|booster|elite trainer|trainer box|bundle|blister|display|deck|box set|build[[:space:]]*(&|and)[[:space:]]*battle|promo box)\\M'
+          )
+      `,
+    )
+    const products = result.rows.filter(isSealedProduct)
+    if (products.length === 0) return
+
+    await this.upsertSealedProducts(client, products)
+    await this.deleteMovedSealedProducts(client, products)
   }
 
   async backfillImages(client) {

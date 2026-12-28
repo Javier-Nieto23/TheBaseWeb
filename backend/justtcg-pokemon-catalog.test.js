@@ -11,6 +11,7 @@ function makePool({
   nextOffset = 0,
   syncTotal = null,
   syncUpdatedAfter = null,
+  legacyCatalogRows = [],
 } = {}) {
   const statements = []
   let syncState = lastSyncedAt || lastAttemptAt || syncMode
@@ -35,6 +36,9 @@ function makePool({
       }
       if (sql.includes('FROM public.pokemon_catalog_sync') && sql.includes('FOR UPDATE')) {
         return { rows: syncState ? [syncState] : [] }
+      }
+      if (sql.includes('FROM public.pokemon_cards') && sql.includes('tcgplayer_id AS')) {
+        return { rows: legacyCatalogRows }
       }
       if (sql.includes('INSERT INTO public.pokemon_catalog_sync')) {
         syncState = syncState || {
@@ -234,6 +238,113 @@ test('JustTCG lists games first, then imports only Pokémon cards and maps price
   assert.equal(JSON.parse(mappedCard[13]).length, 3)
   assert.equal(mappedCard[14], '120.50')
   assert.equal(mappedCard[15], '180.25')
+})
+
+test('JustTCG routes sealed Pokémon products to the sealed catalog, not pokemon_cards', async () => {
+  const pool = makePool()
+  const card = pokemonCard(1)
+  const products = [
+    pokemonCard(2, {
+      name: 'Flareon VMAX Premium Collection',
+      set_name: 'Miscellaneous Cards & Products',
+      number: null,
+      rarity: null,
+    }),
+    pokemonCard(3, {
+      name: 'Divergent Powers Tin [Set of 3]',
+      set_name: 'Miscellaneous Cards & Products',
+      number: null,
+      rarity: null,
+    }),
+    pokemonCard(4, {
+      name: 'Crown Zenith Premium Figure Collection',
+      set_name: 'Miscellaneous Cards & Products',
+      number: null,
+      rarity: null,
+    }),
+  ]
+  const catalog = new JustTcgPokemonCatalog({
+    pool,
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async (url) => (
+      new URL(url).pathname.endsWith('/games')
+        ? gamesResponse()
+        : cardsResponse([card, ...products], 4, 0)
+    ),
+    waitImplementation: async () => {},
+  })
+
+  await catalog.sync()
+  const cardInsert = pool.statements.find(({ sql }) => (
+    sql.includes('INSERT INTO public.pokemon_cards')
+  ))
+  const sealedInserts = pool.statements.filter(({ sql }) => (
+    sql.includes('INSERT INTO public.tcg_sealed_catalog')
+  ))
+
+  assert.ok(cardInsert.values.includes(card.uuid))
+  for (const product of products) {
+    assert.ok(!cardInsert.values.includes(product.uuid))
+  }
+  assert.equal(sealedInserts.length, 3)
+  assert.ok(sealedInserts.every(({ values }) => values.includes('pokemon')))
+  assert.ok(sealedInserts.some(({ values }) => values.includes('Tin')))
+  assert.ok(sealedInserts.every(({ sql }) => sql.includes('external_product_id')))
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('DELETE FROM public.pokemon_cards AS catalog')
+      && sql.includes('NOT EXISTS')
+      && sql.includes('public.pokemon_inventory')
+  )))
+})
+
+test('JustTCG moves previously imported sealed products out of pokemon_cards', async () => {
+  const product = pokemonCard(9, {
+    name: 'Pikachu & Eevee Poké Ball Collection',
+    set_name: 'Miscellaneous Cards & Products',
+    number: null,
+    rarity: null,
+  })
+  const pool = makePool({
+    legacyCatalogRows: [{
+      uuid: product.uuid,
+      id: product.id,
+      name: product.name,
+      game: product.game,
+      set: product.set,
+      set_name: product.set_name,
+      number: product.number,
+      tcgplayerId: product.tcgplayerId,
+      image_url: null,
+      rarity: null,
+      details: product.details,
+      market_price: null,
+      variants: product.variants,
+    }],
+  })
+  const catalog = new JustTcgPokemonCatalog({
+    pool,
+    apiKey: 'test-justtcg-api-key',
+    fetchImplementation: async (url) => (
+      new URL(url).pathname.endsWith('/games')
+        ? gamesResponse()
+        : cardsResponse([], 0, 0)
+    ),
+    waitImplementation: async () => {},
+  })
+
+  await catalog.sync()
+
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('FROM public.pokemon_cards')
+      && sql.toLowerCase().includes('miscellaneous cards & products')
+  )))
+  assert.ok(pool.statements.some(({ sql, values }) => (
+    sql.includes('INSERT INTO public.tcg_sealed_catalog') && values.includes(product.name)
+  )))
+  assert.ok(pool.statements.some(({ sql, values }) => (
+    sql.includes('DELETE FROM public.pokemon_cards AS catalog')
+      && values.some((value) => Array.isArray(value) && value.includes(product.uuid))
+  )))
 })
 
 test('JustTCG refuses to call the API without an API key', async () => {

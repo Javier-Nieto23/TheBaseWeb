@@ -252,9 +252,9 @@ function PokemonCatalogPanel() {
         <p>SINGLES · POKÉMON</p>
         <h2>Catálogo de cartas Pokémon</h2>
         <span>
-          JustTCG Free permite 20 cartas por solicitud, 100 solicitudes al día y 1,000 al mes. El backend procesa hasta 25 páginas diarias, guarda el offset para reanudar la carga y después consulta cambios recientes. La lista de juegos también consume una solicitud al iniciar el proceso. Los precios Near Mint normal y foil son referencias; define el precio USD y las existencias para publicar cada carta.
+          JustTCG Free permite 20 registros por solicitud, 100 solicitudes al día y 1,000 al mes. El backend procesa hasta 25 páginas diarias, guarda el offset para reanudar la carga y después consulta cambios recientes. La lista de juegos también consume una solicitud al iniciar el proceso. Los precios Near Mint normal y foil son referencias; define el precio USD y las existencias para publicar cada carta.
           {sync.lastSyncedAt
-            ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} cartas procesadas).`
+            ? ` Última sincronización: ${new Date(sync.lastSyncedAt).toLocaleString('es-MX')} (${sync.lastCardCount} registros procesados).`
             : ' El catálogo aún no se ha sincronizado.'}
         </span>
       </div>
@@ -272,7 +272,7 @@ function PokemonCatalogPanel() {
       )}
       {sync.nextOffset > 0 && (
         <p className="tcg-admin-message" role="status">
-          Progreso guardado: {sync.nextOffset} de {sync.totalCount} cartas; continuará en la próxima ventana diaria.
+          Progreso guardado: {sync.nextOffset} de {sync.totalCount} registros; continuará en la próxima ventana diaria.
         </p>
       )}
       <div className="pokemon-catalog-actions">
@@ -283,7 +283,7 @@ function PokemonCatalogPanel() {
           type="button"
         >
           {sync.running
-            ? `Importando ${sync.nextOffset || 0}/${sync.totalCount || '...'} cartas...`
+            ? `Importando ${sync.nextOffset || 0}/${sync.totalCount || '...'} registros...`
             : sync.nextOffset
               ? 'Continuar sincronización Pokémon'
               : 'Sincronizar Pokémon ahora'}
