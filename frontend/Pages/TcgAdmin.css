@@ -348,12 +348,19 @@
 }
 
 .tcg-reference-search {
-  display: grid;
+  display: flex;
   width: min(100%, 420px);
-  gap: 7px;
+  align-items: flex-end;
+  gap: 8px;
   margin-bottom: 17px;
   color: #d3d3d3;
   font-size: 10px;
+}
+
+.tcg-reference-search label {
+  display: grid;
+  flex: 1;
+  gap: 7px;
 }
 
 .tcg-reference-search input {
@@ -370,6 +377,39 @@
 .tcg-reference-search input:focus {
   outline: 1px solid #e50914;
   border-color: #e50914;
+}
+
+.tcg-reference-search button,
+.tcg-inventory-pagination button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #e50914;
+  color: #fff;
+  background: #e50914;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tcg-reference-search button:disabled,
+.tcg-inventory-pagination button:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+
+.tcg-inventory-pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin-top: 18px;
+  color: #aaa;
+  font-size: 10px;
+}
+
+.tcg-inventory-pagination button {
+  min-height: 34px;
+  padding: 0 12px;
 }
 
 .tcg-admin-products {
@@ -494,6 +534,11 @@
 
   .tcg-admin-panel {
     padding: 16px;
+  }
+
+  .tcg-inventory-pagination {
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
   .tcg-catalog-form {

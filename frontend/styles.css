@@ -577,33 +577,22 @@ h2 em,
   z-index: 3;
   transform: rotate(0deg);
   transition:
-    left 1.8s cubic-bezier(.22, .68, .2, 1),
-    top 1.8s cubic-bezier(.22, .68, .2, 1),
-    width 1.8s cubic-bezier(.22, .68, .2, 1),
-    height 1.8s cubic-bezier(.22, .68, .2, 1),
     transform 1.8s cubic-bezier(.22, .68, .2, 1),
     opacity 1.8s ease,
     filter 1.8s ease;
+  will-change: transform, opacity;
 }
 
 .hero-card-slot-left {
-  left: 41px;
-  top: 111px;
-  width: 128px;
-  height: 179px;
   z-index: 1;
-  transform: rotate(-14deg);
+  transform: translate(-95px, 1px) rotate(-14deg) scale(.66);
   opacity: .94;
   filter: brightness(.86);
 }
 
 .hero-card-slot-right {
-  left: 248px;
-  top: 126px;
-  width: 128px;
-  height: 179px;
   z-index: 1;
-  transform: rotate(15deg);
+  transform: translate(112px, 16px) rotate(15deg) scale(.66);
   opacity: .94;
   filter: brightness(.86);
 }

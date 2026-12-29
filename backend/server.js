@@ -82,14 +82,20 @@ function parsePageParameter(value, defaultValue, maximum) {
     : null
 }
 
-function buildSearchConditions(search, columns, queryParameters) {
+function buildSearchConditions(search, columns, queryParameters, normalizeAccents = false) {
+  const searchColumns = normalizeAccents
+    ? columns.map((column) => `translate(lower(${column}), 'áéíóúüñ', 'aeiouun')`)
+    : columns
   return getSearchTermGroups(search)
     .map((termGroup) => {
       const placeholders = termGroup.map((term) => {
         queryParameters.push(`%${term}%`)
-        return `$${queryParameters.length}`
+        const placeholder = `$${queryParameters.length}`
+        return normalizeAccents
+          ? `translate(lower(${placeholder}), 'áéíóúüñ', 'aeiouun')`
+          : placeholder
       })
-      const conditions = columns.flatMap((column) => (
+      const conditions = searchColumns.flatMap((column) => (
         placeholders.map((placeholder) => `${column} ILIKE ${placeholder}`)
       ))
       return `(${conditions.join(' OR ')})`
@@ -1078,36 +1084,85 @@ app.post('/api/admin/tcg/catalog/sync', requireAdmin, (_request, response) => {
   response.status(started ? 202 : 200).json({ sync: tcgCatalogSyncState })
 })
 
-app.get('/api/admin/tcg/catalog', requireAdmin, async (_request, response) => {
+app.get('/api/admin/tcg/catalog', requireAdmin, async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+
+  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({
+      error: 'Usa página y límite positivos y una búsqueda de hasta 100 caracteres.',
+    })
+    return
+  }
+
+  const queryParameters = []
+  const searchConditions = buildSearchConditions(
+    search,
+    [
+      'catalog.name',
+      'catalog.tcg_name',
+      'catalog.set_name',
+      'catalog.product_type',
+      'catalog.external_product_id::text',
+      'catalog.description',
+    ],
+    queryParameters,
+    true,
+  )
+  const whereClause = searchConditions ? `WHERE ${searchConditions}` : ''
+  const limitParameter = queryParameters.length + 1
+  const offsetParameter = queryParameters.length + 2
+  const offset = (page - 1) * limit
+
   try {
-    const result = await pool.query(
-      `
-        SELECT
-          catalog.id,
-          catalog.tcg,
-          catalog.tcg_name,
-          catalog.external_product_id,
-          catalog.group_id,
-          catalog.group_name,
-          catalog.name,
-          catalog.set_name,
-          catalog.product_type,
-          catalog.description,
-          catalog.image_url,
-          catalog.product_url,
-          catalog.market_price_usd,
-          catalog.source_active,
-          inventory.id AS inventory_id,
-          inventory.price_mxn,
-          inventory.quantity,
-          inventory.active
-        FROM public.tcg_sealed_catalog AS catalog
-        LEFT JOIN public.tcg_sealed_inventory AS inventory
-          ON inventory.catalog_id = catalog.id
-        ORDER BY catalog.tcg_name, catalog.name, catalog.id
-      `,
-    )
-    response.json({ items: result.rows })
+    const [countResult, productsResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT COUNT(*)::int AS total
+          FROM public.tcg_sealed_catalog AS catalog
+          ${whereClause}
+        `,
+        queryParameters,
+      ),
+      pool.query(
+        `
+          SELECT
+            catalog.id,
+            catalog.tcg,
+            catalog.tcg_name,
+            catalog.external_product_id,
+            catalog.group_id,
+            catalog.group_name,
+            catalog.name,
+            catalog.set_name,
+            catalog.product_type,
+            catalog.description,
+            catalog.image_url,
+            catalog.product_url,
+            catalog.market_price_usd,
+            catalog.source_active,
+            inventory.id AS inventory_id,
+            inventory.price_mxn,
+            inventory.quantity,
+            inventory.active
+          FROM public.tcg_sealed_catalog AS catalog
+          LEFT JOIN public.tcg_sealed_inventory AS inventory
+            ON inventory.catalog_id = catalog.id
+          ${whereClause}
+          ORDER BY catalog.tcg_name, catalog.name, catalog.id
+          LIMIT $${limitParameter}
+          OFFSET $${offsetParameter}
+        `,
+        [...queryParameters, limit, offset],
+      ),
+    ])
+    response.json({
+      items: productsResult.rows,
+      total: countResult.rows[0].total,
+      page,
+      limit,
+    })
   } catch (error) {
     console.error('Sealed product catalog query failed:', error.message)
     response.status(500).json({ error: 'No se pudo cargar el catálogo de productos sellados.' })

@@ -13,13 +13,6 @@ async function fetchJson(path, options) {
   return data
 }
 
-function normalizeSearchText(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase('es-MX')
-}
-
 function StockControls({ product, onSave, onToggle, busy }) {
   const [priceMxn, setPriceMxn] = useState(product.price_mxn || '')
   const [quantity, setQuantity] = useState(product.quantity ?? 0)
@@ -587,8 +580,11 @@ function MagicCatalogPanel() {
 }
 
 function TcgAdmin({ onBack }) {
+  const sealedCatalogPageSize = 12
   const [categories, setCategories] = useState([])
   const [catalog, setCatalog] = useState([])
+  const [catalogTotal, setCatalogTotal] = useState(0)
+  const [catalogPage, setCatalogPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [categoriesError, setCategoriesError] = useState('')
   const [error, setError] = useState('')
@@ -597,6 +593,7 @@ function TcgAdmin({ onBack }) {
   const [syncStatus, setSyncStatus] = useState({ running: false, status: 'checking' })
   const [editingId, setEditingId] = useState(null)
   const [referenceSearch, setReferenceSearch] = useState('')
+  const [appliedReferenceSearch, setAppliedReferenceSearch] = useState('')
   const [catalogForm, setCatalogForm] = useState({
     tcg: '',
     name: '',
@@ -605,23 +602,16 @@ function TcgAdmin({ onBack }) {
     description: '',
     imageUrl: '',
   })
-  const searchTerms = normalizeSearchText(referenceSearch).trim().split(/\s+/).filter(Boolean)
-  const visibleCatalog = searchTerms.length === 0
-    ? catalog
-    : catalog.filter((product) => {
-      const searchableText = normalizeSearchText([
-        product.name,
-        product.set_name,
-        product.product_type,
-        product.tcg_name,
-        product.external_product_id,
-      ].join(' '))
-      return searchTerms.every((term) => searchableText.includes(term))
+  async function loadCatalog(searchTerm = appliedReferenceSearch, pageNumber = catalogPage) {
+    const parameters = new URLSearchParams({
+      page: String(pageNumber),
+      limit: String(sealedCatalogPageSize),
     })
-
-  async function loadCatalog() {
-    const data = await fetchJson('/api/admin/tcg/catalog')
+    if (searchTerm.trim()) parameters.set('search', searchTerm.trim())
+    const data = await fetchJson(`/api/admin/tcg/catalog?${parameters}`)
     setCatalog(data.items)
+    setCatalogTotal(data.total)
+    setCatalogPage(data.page)
   }
 
   useEffect(() => {
@@ -631,7 +621,7 @@ function TcgAdmin({ onBack }) {
       setLoading(true)
       const [categoriesResult, catalogResult, syncResult] = await Promise.allSettled([
         fetchJson('/api/admin/tcg/categories'),
-        fetchJson('/api/admin/tcg/catalog'),
+        fetchJson(`/api/admin/tcg/catalog?limit=${sealedCatalogPageSize}`),
         fetchJson('/api/admin/tcg/catalog/sync-status'),
       ])
       if (!active) return
@@ -649,6 +639,8 @@ function TcgAdmin({ onBack }) {
 
       if (catalogResult.status === 'fulfilled') {
         setCatalog(catalogResult.value.items)
+        setCatalogTotal(catalogResult.value.total)
+        setCatalogPage(catalogResult.value.page)
         setError('')
       } else {
         setError(catalogResult.reason.message)
@@ -695,6 +687,32 @@ function TcgAdmin({ onBack }) {
       window.clearTimeout(timeout)
     }
   }, [syncStatus.running])
+
+  async function searchReferenceCatalog(event) {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(referenceSearch, 1)
+      setAppliedReferenceSearch(referenceSearch)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function changeSealedCatalogPage(nextPage) {
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(appliedReferenceSearch, nextPage)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
 
   function resetForm() {
     setEditingId(null)
@@ -936,27 +954,32 @@ function TcgAdmin({ onBack }) {
           <h2>Productos de referencia</h2>
           <span>Define el precio en MXN y las existencias. El stock se descuenta al iniciar el pago y se restaura si la reserva vence o falla.</span>
         </div>
-        <label className="tcg-reference-search">
-          <span>Buscar producto de referencia</span>
-          <input
-            aria-label="Buscar producto sellado de referencia"
-            autoComplete="off"
-            maxLength={100}
-            onChange={(event) => setReferenceSearch(event.target.value)}
-            placeholder="Nombre, edición, TCGCSV..."
-            type="search"
-            value={referenceSearch}
-          />
-        </label>
+        <form className="tcg-reference-search" onSubmit={searchReferenceCatalog}>
+          <label>
+            <span>Buscar producto de referencia</span>
+            <input
+              aria-label="Buscar producto sellado de referencia"
+              autoComplete="off"
+              maxLength={100}
+              onChange={(event) => setReferenceSearch(event.target.value)}
+              placeholder="Nombre, edición, TCGCSV..."
+              type="search"
+              value={referenceSearch}
+            />
+          </label>
+          <button disabled={loading} type="submit">Buscar</button>
+        </form>
         {loading ? (
           <p className="tcg-admin-empty" role="status">Cargando catálogo...</p>
-        ) : catalog.length === 0 ? (
-          <p className="tcg-admin-empty">Aún no hay productos. Agrega el primero arriba.</p>
-        ) : visibleCatalog.length === 0 ? (
-          <p className="tcg-admin-empty" role="status">No se encontraron productos de referencia con ese filtro.</p>
+        ) : catalogTotal === 0 ? (
+          <p className="tcg-admin-empty" role="status">
+            {appliedReferenceSearch
+              ? 'No se encontraron productos de referencia con ese filtro.'
+              : 'Aún no hay productos. Agrega el primero arriba.'}
+          </p>
         ) : (
           <div className="tcg-admin-products">
-            {visibleCatalog.map((product) => (
+            {catalog.map((product) => (
               <article className="tcg-admin-product" key={product.id}>
                 <div className="tcg-admin-product-image">
                   {product.image_url
@@ -1007,6 +1030,27 @@ function TcgAdmin({ onBack }) {
                 />
               </article>
             ))}
+          </div>
+        )}
+        {!loading && catalogTotal > sealedCatalogPageSize && (
+          <div className="tcg-inventory-pagination">
+            <button
+              disabled={catalogPage <= 1}
+              onClick={() => changeSealedCatalogPage(catalogPage - 1)}
+              type="button"
+            >
+              Anterior
+            </button>
+            <span>
+              Página {catalogPage} de {Math.ceil(catalogTotal / sealedCatalogPageSize)} · {catalogTotal} productos
+            </span>
+            <button
+              disabled={catalogPage >= Math.ceil(catalogTotal / sealedCatalogPageSize)}
+              onClick={() => changeSealedCatalogPage(catalogPage + 1)}
+              type="button"
+            >
+              Siguiente
+            </button>
           </div>
         )}
       </section>
