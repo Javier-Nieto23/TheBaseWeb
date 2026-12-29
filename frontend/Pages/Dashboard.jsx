@@ -360,6 +360,7 @@ function Dashboard({
   ])
 
   function selectProductType(nextProductType, nextProductCategory = '') {
+    const nextSealedGame = nextProductCategory === 'commander' ? 'magic' : sealedGame
     if (
       searchIntent
       && (
@@ -369,10 +370,15 @@ function Dashboard({
     ) {
       setQuery('')
     }
-    if (productType === nextProductType && productCategory === nextProductCategory) return
+    if (
+      productType === nextProductType
+      && productCategory === nextProductCategory
+      && sealedGame === nextSealedGame
+    ) return
     loadMoreController.current?.abort()
     setProductType(nextProductType)
     setProductCategory(nextProductCategory)
+    if (sealedGame !== nextSealedGame) setSealedGame(nextSealedGame)
     setInventoryPage(1)
     setInventoryLoading(true)
     setInventoryCards([])
