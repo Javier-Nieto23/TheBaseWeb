@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from '../api.js'
+import logo from '../images/logo.png'
 import './TcgAdmin.css'
 
 const productTypes = ['Booster Box', 'Booster Pack', 'Bundle', 'Deck', 'ETB', 'Otro']
@@ -94,11 +95,9 @@ function VariantStockForm({
   onSave,
   price,
   quantity,
-  barcode,
   saving,
 }) {
   const [stock, setStock] = useState(quantity ?? 0)
-  const [barcodeValue, setBarcodeValue] = useState(barcode || '')
   const hasReferencePrice = price !== null
     && price !== undefined
     && Number.isFinite(Number(price))
@@ -108,7 +107,7 @@ function VariantStockForm({
       className="tcg-single-variant-form"
       onSubmit={(event) => {
         event.preventDefault()
-        onSave(cardId, foil, Number(stock), barcodeValue)
+        onSave(cardId, foil, Number(stock))
       }}
     >
       <div className="tcg-single-variant-heading">
@@ -127,15 +126,6 @@ function VariantStockForm({
           value={stock}
         />
       </label>
-      <label>
-        Código de barras
-        <input
-          autoComplete="off"
-          maxLength={100}
-          onChange={(event) => setBarcodeValue(event.target.value)}
-          value={barcodeValue}
-        />
-      </label>
       <button disabled={saving || (!hasReferencePrice && Number(stock) > 0)} type="submit">
         {inventoryId ? 'Guardar' : 'Agregar'}
       </button>
@@ -151,33 +141,29 @@ function SingleVariantStockControls({
   normalInventoryId,
   normalPrice,
   normalQuantity,
-  normalBarcode,
-  foilBarcode,
   onSave,
   saving,
 }) {
   return (
     <div className="tcg-single-stock-list">
       <VariantStockForm
-        key={`${cardId}:normal:${normalQuantity ?? 0}:${normalBarcode || ''}`}
+        key={`${cardId}:normal:${normalQuantity ?? 0}`}
         cardId={cardId}
         foil={false}
         inventoryId={normalInventoryId}
         onSave={onSave}
         price={normalPrice}
         quantity={normalQuantity}
-        barcode={normalBarcode}
         saving={saving}
       />
       <VariantStockForm
-        key={`${cardId}:foil:${foilQuantity ?? 0}:${foilBarcode || ''}`}
+        key={`${cardId}:foil:${foilQuantity ?? 0}`}
         cardId={cardId}
         foil
         inventoryId={foilInventoryId}
         onSave={onSave}
         price={foilPrice}
         quantity={foilQuantity}
-        barcode={foilBarcode}
         saving={saving}
       />
     </div>
@@ -292,7 +278,7 @@ function PokemonCatalogPanel() {
     }
   }
 
-  async function saveInventory(uuid, foil, quantity, barcode) {
+  async function saveInventory(uuid, foil, quantity) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -300,7 +286,7 @@ function PokemonCatalogPanel() {
       await fetchJson('/api/admin/pokemon/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uuid, foil, quantity, barcode }),
+        body: JSON.stringify({ uuid, foil, quantity }),
       })
       await loadCatalog()
       setNotice(`Existencias de la variante ${foil ? 'Foil' : 'Normal'} guardadas.`)
@@ -391,11 +377,11 @@ function PokemonCatalogPanel() {
         <>
           <div className="pokemon-catalog-list">
             {catalog.map((card) => (
-            <article className="pokemon-catalog-item" key={card.uuid}>
+              <article className="pokemon-catalog-item" key={card.uuid}>
                 <div className="tcg-admin-product-image">
-                {card.image_url
-                  ? <img alt="" loading="lazy" src={card.image_url} />
-                  : <span>Sin imagen</span>}
+                  {card.image_url
+                    ? <img alt="" loading="lazy" src={card.image_url} />
+                    : <span>Sin imagen</span>}
                 </div>
                 <div className="tcg-admin-product-details">
                   <p>{card.set_name || 'Pokémon TCG'} · {card.rarity || 'Rareza sin dato'}</p>
@@ -405,11 +391,9 @@ function PokemonCatalogPanel() {
                 <SingleVariantStockControls
                   cardId={card.uuid}
                   foilInventoryId={card.foil_inventory_id}
-                  foilBarcode={card.foil_barcode}
                   foilPrice={card.foil_price}
                   foilQuantity={card.foil_quantity}
                   normalInventoryId={card.normal_inventory_id}
-                  normalBarcode={card.normal_barcode}
                   normalPrice={card.market_price}
                   normalQuantity={card.normal_quantity}
                   onSave={saveInventory}
@@ -511,7 +495,7 @@ function MagicCatalogPanel() {
     }
   }
 
-  async function saveInventory(externalId, foil, quantity, barcode) {
+  async function saveInventory(externalId, foil, quantity) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -519,7 +503,7 @@ function MagicCatalogPanel() {
       await fetchJson('/api/admin/magic/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ externalId, foil, quantity, barcode }),
+        body: JSON.stringify({ externalId, foil, quantity }),
       })
       await loadCatalog()
       setNotice(`Existencias de la variante ${foil ? 'Foil' : 'Normal'} guardadas.`)
@@ -578,11 +562,9 @@ function MagicCatalogPanel() {
                 <SingleVariantStockControls
                   cardId={card.external_id}
                   foilInventoryId={card.foil_inventory_id}
-                  foilBarcode={card.foil_barcode}
                   foilPrice={card.foil_price}
                   foilQuantity={card.foil_quantity}
                   normalInventoryId={card.normal_inventory_id}
-                  normalBarcode={card.normal_barcode}
                   normalPrice={card.market_price}
                   normalQuantity={card.normal_quantity}
                   onSave={saveInventory}
@@ -1052,10 +1034,10 @@ function SaleReceipt({ receipt, onPrint }) {
           .filter(([, amount]) => Number(amount) > 0)
           .map(([method, amount]) => (
             <div className="pos-receipt-row" key={method}>
-            <span>
-              {{ cash_mxn: 'Efectivo MXN', cash_usd: 'Efectivo USD', card: 'Tarjeta', transfer: 'Transferencia' }[method]}
-              {method === 'card' && receipt.cardLastFour ? ` · termina en ${receipt.cardLastFour}` : ''}
-            </span>
+              <span>
+                {{ cash_mxn: 'Efectivo MXN', cash_usd: 'Efectivo USD', card: 'Tarjeta', transfer: 'Transferencia' }[method]}
+                {method === 'card' && receipt.cardLastFour ? ` · termina en ${receipt.cardLastFour}` : ''}
+              </span>
               <strong>
                 {method === 'cash_usd'
                   ? `$${Number(amount).toFixed(2)} USD`
@@ -2192,7 +2174,7 @@ function TcgAdmin({ currentUser, onBack }) {
     <main className="tcg-admin-page">
       <aside className="tcg-admin-sidebar">
         <button aria-label="The Base" className="tcg-admin-brand" onClick={() => setActiveSection('pos')} type="button">
-          <span>THE</span><strong>BASE</strong>
+          <img alt="The Base" src={logo} />
         </button>
         <nav aria-label="Secciones de TCGAdmin" className="tcg-admin-nav">
           {sidebarItems.map((item) => (
@@ -2226,270 +2208,270 @@ function TcgAdmin({ currentUser, onBack }) {
           </div>
         </header>
         <div className="tcg-admin-content">
-      {activeSection === 'inventory' && isAdmin && (
-        <>
-          {categoriesError && <div className="tcg-admin-message is-error" role="alert">No se pudo cargar la categoría TCGCSV: {categoriesError}</div>}
-          {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
-          {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
-          <nav aria-label="Categorías de inventario" className="tcg-inventory-nav">
-            {[
-              { id: 'singles', label: 'Singles' },
-              { id: 'sealed', label: 'Producto sellado' },
-              { id: 'accessories', label: 'Accesorios' },
-            ].map((item) => (
-              <button
-                aria-pressed={activeInventorySection === item.id}
-                className={activeInventorySection === item.id ? 'is-active' : ''}
-                key={item.id}
-                onClick={() => setActiveInventorySection(item.id)}
-                type="button"
-              >{item.label}</button>
-            ))}
-          </nav>
-        </>
-      )}
+          {activeSection === 'inventory' && isAdmin && (
+            <>
+              {categoriesError && <div className="tcg-admin-message is-error" role="alert">No se pudo cargar la categoría TCGCSV: {categoriesError}</div>}
+              {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
+              {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
+              <nav aria-label="Categorías de inventario" className="tcg-inventory-nav">
+                {[
+                  { id: 'singles', label: 'Singles' },
+                  { id: 'sealed', label: 'Producto sellado' },
+                  { id: 'accessories', label: 'Accesorios' },
+                ].map((item) => (
+                  <button
+                    aria-pressed={activeInventorySection === item.id}
+                    className={activeInventorySection === item.id ? 'is-active' : ''}
+                    key={item.id}
+                    onClick={() => setActiveInventorySection(item.id)}
+                    type="button"
+                  >{item.label}</button>
+                ))}
+              </nav>
+            </>
+          )}
 
-      {activeSection === 'inventory' && activeInventorySection === 'singles' && (
-        <div className="tcg-admin-section-content">
-          <PokemonCatalogPanel />
-          <MagicCatalogPanel />
-        </div>
-      )}
-      {activeSection === 'inventory' && activeInventorySection === 'sealed' && (
-        <div className="tcg-admin-section-content">
-      <section className="tcg-admin-panel">
-        <div className="tcg-admin-panel-heading">
-          <p>CATÁLOGO DE REFERENCIA</p>
-          <h2>Sincronización del catálogo Magic</h2>
-          <span>
-            {syncStatus.running
-              ? `Cargando grupo ${syncStatus.groupsProcessed || 0} de ${syncStatus.groupsTotal || '...'}; ${syncStatus.productsProcessed || 0} productos sellados encontrados.`
-              : syncStatus.lastSyncedAt
-                ? `Última sincronización: ${new Date(syncStatus.lastSyncedAt).toLocaleString('es-MX')}. ${syncStatus.lastProductCount} productos revisados.`
-                : 'El catálogo aún no se ha sincronizado.'}
-          </span>
-        </div>
-        <button
-          className="tcg-sync-button"
-          disabled={syncStatus.running}
-          onClick={synchronizeCatalog}
-          type="button"
-        >
-          {syncStatus.running ? 'Sincronizando...' : 'Sincronizar ahora'}
-        </button>
-        {syncStatus.status === 'error' && (
-          <p className="tcg-sync-error" role="alert">
-            La última sincronización falló: {syncStatus.error || 'revisa los registros del backend.'}
-          </p>
-        )}
-      </section>
-
-      <section className="tcg-admin-panel">
-        <div className="tcg-admin-panel-heading">
-          <p>CATÁLOGO MANUAL</p>
-          <h2>{editingId ? 'Editar producto propio' : 'Agregar producto propio'}</h2>
-          <span>Usa este formulario solo para productos que no estén disponibles en el catálogo de TCGCSV.</span>
-        </div>
-        <form className="tcg-catalog-form" onSubmit={submitCatalog}>
-          <label>
-            Categoría / TCG
-            <select
-              onChange={(event) => setCatalogForm({ ...catalogForm, tcg: event.target.value })}
-              required
-              value={catalogForm.tcg}
-            >
-              <option value="">Selecciona una categoría</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>{category.name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Nombre del producto
-            <input
-              maxLength={255}
-              onChange={(event) => setCatalogForm({ ...catalogForm, name: event.target.value })}
-              required
-              value={catalogForm.name}
-            />
-          </label>
-          <label>
-            Tipo de producto
-            <select
-              onChange={(event) => setCatalogForm({ ...catalogForm, productType: event.target.value })}
-              required
-              value={catalogForm.productType}
-            >
-              {productTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-            </select>
-          </label>
-          <label>
-            Set / edición
-            <input
-              maxLength={255}
-              onChange={(event) => setCatalogForm({ ...catalogForm, setName: event.target.value })}
-              value={catalogForm.setName}
-            />
-          </label>
-          <label className="tcg-form-wide">
-            URL HTTPS de imagen externa
-            <input
-              maxLength={2048}
-              onChange={(event) => setCatalogForm({ ...catalogForm, imageUrl: event.target.value })}
-              placeholder="https://..."
-              type="url"
-              value={catalogForm.imageUrl}
-            />
-            <small>La imagen se carga desde ese proveedor; no se sube ni almacena en The Base.</small>
-          </label>
-          <label className="tcg-form-wide">
-            Descripción
-            <textarea
-              maxLength={5000}
-              onChange={(event) => setCatalogForm({ ...catalogForm, description: event.target.value })}
-              rows={3}
-              value={catalogForm.description}
-            />
-          </label>
-          <div className="tcg-form-actions">
-            <button disabled={saving || categories.length === 0} type="submit">
-              {saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Agregar al catálogo'}
-            </button>
-            {editingId && (
-              <button className="tcg-button-secondary" onClick={resetForm} type="button">
-                Cancelar edición
-              </button>
-            )}
-          </div>
-        </form>
-      </section>
-
-      <section className="tcg-admin-panel">
-        <div className="tcg-admin-panel-heading">
-          <p>INVENTARIO VENDIBLE</p>
-          <h2>Productos de referencia</h2>
-          <span>Define el precio en MXN y las existencias. El stock se descuenta al iniciar el pago y se restaura si la reserva vence o falla.</span>
-        </div>
-        <form className="tcg-reference-search" onSubmit={searchReferenceCatalog}>
-          <label>
-            <span>Buscar producto de referencia</span>
-            <input
-              aria-label="Buscar producto sellado de referencia"
-              autoComplete="off"
-              maxLength={100}
-              onChange={(event) => setReferenceSearch(event.target.value)}
-              placeholder="Nombre, edición, TCGCSV..."
-              type="search"
-              value={referenceSearch}
-            />
-          </label>
-          <button disabled={loading} type="submit">Buscar</button>
-        </form>
-        {loading ? (
-          <p className="tcg-admin-empty" role="status">Cargando catálogo...</p>
-        ) : catalogTotal === 0 ? (
-          <p className="tcg-admin-empty" role="status">
-            {appliedReferenceSearch
-              ? 'No se encontraron productos de referencia con ese filtro.'
-              : 'Aún no hay productos. Agrega el primero arriba.'}
-          </p>
-        ) : (
-          <div className="tcg-admin-products">
-            {catalog.map((product) => (
-              <article className="tcg-admin-product" key={product.id}>
-                <div className="tcg-admin-product-image">
-                  {product.image_url
-                    ? <img alt="" loading="lazy" src={product.image_url} />
-                    : <span>Sin imagen</span>}
+          {activeSection === 'inventory' && activeInventorySection === 'singles' && (
+            <div className="tcg-admin-section-content">
+              <PokemonCatalogPanel />
+              <MagicCatalogPanel />
+            </div>
+          )}
+          {activeSection === 'inventory' && activeInventorySection === 'sealed' && (
+            <div className="tcg-admin-section-content">
+              <section className="tcg-admin-panel">
+                <div className="tcg-admin-panel-heading">
+                  <p>CATÁLOGO DE REFERENCIA</p>
+                  <h2>Sincronización del catálogo Magic</h2>
+                  <span>
+                    {syncStatus.running
+                      ? `Cargando grupo ${syncStatus.groupsProcessed || 0} de ${syncStatus.groupsTotal || '...'}; ${syncStatus.productsProcessed || 0} productos sellados encontrados.`
+                      : syncStatus.lastSyncedAt
+                        ? `Última sincronización: ${new Date(syncStatus.lastSyncedAt).toLocaleString('es-MX')}. ${syncStatus.lastProductCount} productos revisados.`
+                        : 'El catálogo aún no se ha sincronizado.'}
+                  </span>
                 </div>
-                <div className="tcg-admin-product-details">
-                  <p>{product.tcg_name} · {product.product_type}</p>
-                  <h3>{product.name}</h3>
-                  {product.set_name && <span>{product.set_name}</span>}
-                  {product.external_product_id ? (
-                    <>
-                      <span>
-                        TCGCSV #{product.external_product_id}
-                        {product.market_price_usd !== null && product.market_price_usd !== undefined
-                          ? ` · Mercado: ${new Intl.NumberFormat('en-US', {
-                            style: 'currency',
-                            currency: 'USD',
-                          }).format(Number(product.market_price_usd))}`
-                          : ' · Sin precio de mercado'}
-                      </span>
-                      {product.product_url && (
-                        <a
-                          className="tcg-edit-button"
-                          href={product.product_url}
-                          rel="noreferrer"
-                          target="_blank"
-                        >
-                          Ver referencia externa
-                        </a>
-                      )}
-                    </>
-                  ) : (
+                <button
+                  className="tcg-sync-button"
+                  disabled={syncStatus.running}
+                  onClick={synchronizeCatalog}
+                  type="button"
+                >
+                  {syncStatus.running ? 'Sincronizando...' : 'Sincronizar ahora'}
+                </button>
+                {syncStatus.status === 'error' && (
+                  <p className="tcg-sync-error" role="alert">
+                    La última sincronización falló: {syncStatus.error || 'revisa los registros del backend.'}
+                  </p>
+                )}
+              </section>
+
+              <section className="tcg-admin-panel">
+                <div className="tcg-admin-panel-heading">
+                  <p>CATÁLOGO MANUAL</p>
+                  <h2>{editingId ? 'Editar producto propio' : 'Agregar producto propio'}</h2>
+                  <span>Usa este formulario solo para productos que no estén disponibles en el catálogo de TCGCSV.</span>
+                </div>
+                <form className="tcg-catalog-form" onSubmit={submitCatalog}>
+                  <label>
+                    Categoría / TCG
+                    <select
+                      onChange={(event) => setCatalogForm({ ...catalogForm, tcg: event.target.value })}
+                      required
+                      value={catalogForm.tcg}
+                    >
+                      <option value="">Selecciona una categoría</option>
+                      {categories.map((category) => (
+                        <option key={category.id} value={category.id}>{category.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Nombre del producto
+                    <input
+                      maxLength={255}
+                      onChange={(event) => setCatalogForm({ ...catalogForm, name: event.target.value })}
+                      required
+                      value={catalogForm.name}
+                    />
+                  </label>
+                  <label>
+                    Tipo de producto
+                    <select
+                      onChange={(event) => setCatalogForm({ ...catalogForm, productType: event.target.value })}
+                      required
+                      value={catalogForm.productType}
+                    >
+                      {productTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Set / edición
+                    <input
+                      maxLength={255}
+                      onChange={(event) => setCatalogForm({ ...catalogForm, setName: event.target.value })}
+                      value={catalogForm.setName}
+                    />
+                  </label>
+                  <label className="tcg-form-wide">
+                    URL HTTPS de imagen externa
+                    <input
+                      maxLength={2048}
+                      onChange={(event) => setCatalogForm({ ...catalogForm, imageUrl: event.target.value })}
+                      placeholder="https://..."
+                      type="url"
+                      value={catalogForm.imageUrl}
+                    />
+                    <small>La imagen se carga desde ese proveedor; no se sube ni almacena en The Base.</small>
+                  </label>
+                  <label className="tcg-form-wide">
+                    Descripción
+                    <textarea
+                      maxLength={5000}
+                      onChange={(event) => setCatalogForm({ ...catalogForm, description: event.target.value })}
+                      rows={3}
+                      value={catalogForm.description}
+                    />
+                  </label>
+                  <div className="tcg-form-actions">
+                    <button disabled={saving || categories.length === 0} type="submit">
+                      {saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Agregar al catálogo'}
+                    </button>
+                    {editingId && (
+                      <button className="tcg-button-secondary" onClick={resetForm} type="button">
+                        Cancelar edición
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </section>
+
+              <section className="tcg-admin-panel">
+                <div className="tcg-admin-panel-heading">
+                  <p>INVENTARIO VENDIBLE</p>
+                  <h2>Productos de referencia</h2>
+                  <span>Define el precio en MXN y las existencias. El stock se descuenta al iniciar el pago y se restaura si la reserva vence o falla.</span>
+                </div>
+                <form className="tcg-reference-search" onSubmit={searchReferenceCatalog}>
+                  <label>
+                    <span>Buscar producto de referencia</span>
+                    <input
+                      aria-label="Buscar producto sellado de referencia"
+                      autoComplete="off"
+                      maxLength={100}
+                      onChange={(event) => setReferenceSearch(event.target.value)}
+                      placeholder="Nombre, edición, TCGCSV..."
+                      type="search"
+                      value={referenceSearch}
+                    />
+                  </label>
+                  <button disabled={loading} type="submit">Buscar</button>
+                </form>
+                {loading ? (
+                  <p className="tcg-admin-empty" role="status">Cargando catálogo...</p>
+                ) : catalogTotal === 0 ? (
+                  <p className="tcg-admin-empty" role="status">
+                    {appliedReferenceSearch
+                      ? 'No se encontraron productos de referencia con ese filtro.'
+                      : 'Aún no hay productos. Agrega el primero arriba.'}
+                  </p>
+                ) : (
+                  <div className="tcg-admin-products">
+                    {catalog.map((product) => (
+                      <article className="tcg-admin-product" key={product.id}>
+                        <div className="tcg-admin-product-image">
+                          {product.image_url
+                            ? <img alt="" loading="lazy" src={product.image_url} />
+                            : <span>Sin imagen</span>}
+                        </div>
+                        <div className="tcg-admin-product-details">
+                          <p>{product.tcg_name} · {product.product_type}</p>
+                          <h3>{product.name}</h3>
+                          {product.set_name && <span>{product.set_name}</span>}
+                          {product.external_product_id ? (
+                            <>
+                              <span>
+                                TCGCSV #{product.external_product_id}
+                                {product.market_price_usd !== null && product.market_price_usd !== undefined
+                                  ? ` · Mercado: ${new Intl.NumberFormat('en-US', {
+                                    style: 'currency',
+                                    currency: 'USD',
+                                  }).format(Number(product.market_price_usd))}`
+                                  : ' · Sin precio de mercado'}
+                              </span>
+                              {product.product_url && (
+                                <a
+                                  className="tcg-edit-button"
+                                  href={product.product_url}
+                                  rel="noreferrer"
+                                  target="_blank"
+                                >
+                                  Ver referencia externa
+                                </a>
+                              )}
+                            </>
+                          ) : (
+                            <button
+                              className="tcg-edit-button"
+                              onClick={() => editCatalogItem(product)}
+                              type="button"
+                            >
+                              Editar referencia
+                            </button>
+                          )}
+                        </div>
+                        <StockControls
+                          busy={saving}
+                          onSave={saveInventory}
+                          onToggle={toggleAvailability}
+                          product={product}
+                        />
+                      </article>
+                    ))}
+                  </div>
+                )}
+                {!loading && catalogTotal > sealedCatalogPageSize && (
+                  <div className="tcg-inventory-pagination">
                     <button
-                      className="tcg-edit-button"
-                      onClick={() => editCatalogItem(product)}
+                      disabled={catalogPage <= 1}
+                      onClick={() => changeSealedCatalogPage(catalogPage - 1)}
                       type="button"
                     >
-                      Editar referencia
+                      Anterior
                     </button>
-                  )}
-                </div>
-                <StockControls
-                  busy={saving}
-                  onSave={saveInventory}
-                  onToggle={toggleAvailability}
-                  product={product}
-                />
-              </article>
-            ))}
-          </div>
-        )}
-        {!loading && catalogTotal > sealedCatalogPageSize && (
-          <div className="tcg-inventory-pagination">
-            <button
-              disabled={catalogPage <= 1}
-              onClick={() => changeSealedCatalogPage(catalogPage - 1)}
-              type="button"
-            >
-              Anterior
-            </button>
-            <span>
-              Página {catalogPage} de {Math.ceil(catalogTotal / sealedCatalogPageSize)} · {catalogTotal} productos
-            </span>
-            <button
-              disabled={catalogPage >= Math.ceil(catalogTotal / sealedCatalogPageSize)}
-              onClick={() => changeSealedCatalogPage(catalogPage + 1)}
-              type="button"
-            >
-              Siguiente
-            </button>
-          </div>
-        )}
-      </section>
-        </div>
-      )}
-      {(activeSection === 'pos' || activeSection === 'catalog') && (
-        <PointOfSalePanel view={activeSection} />
-      )}
-      {activeSection === 'inventory' && activeInventorySection === 'accessories' && <AccessoriesPanel />}
-      {activeSection === 'sales' && <SalesHistoryPanel />}
-      {activeSection === 'reports' && <PosReportsPanel />}
-      {activeSection === 'settings' && isAdmin && (
-        <div className="tcg-admin-settings">
-          <CashierManagementPanel />
-          <section className="tcg-admin-panel">
-            <div className="tcg-admin-panel-heading">
-              <p>REGLAS DE CAJA</p>
-              <h2>Parámetros del turno</h2>
-              <span>El fondo inicial es $300 MXN. Al alcanzar $3,000 MXN se registra un retiro para dejar $300; en USD el umbral es $50 y se dejan $15. El cambio se entrega en MXN.</span>
+                    <span>
+                      Página {catalogPage} de {Math.ceil(catalogTotal / sealedCatalogPageSize)} · {catalogTotal} productos
+                    </span>
+                    <button
+                      disabled={catalogPage >= Math.ceil(catalogTotal / sealedCatalogPageSize)}
+                      onClick={() => changeSealedCatalogPage(catalogPage + 1)}
+                      type="button"
+                    >
+                      Siguiente
+                    </button>
+                  </div>
+                )}
+              </section>
             </div>
-          </section>
-        </div>
-      )}
+          )}
+          {(activeSection === 'pos' || activeSection === 'catalog') && (
+            <PointOfSalePanel view={activeSection} />
+          )}
+          {activeSection === 'inventory' && activeInventorySection === 'accessories' && <AccessoriesPanel />}
+          {activeSection === 'sales' && <SalesHistoryPanel />}
+          {activeSection === 'reports' && <PosReportsPanel />}
+          {activeSection === 'settings' && isAdmin && (
+            <div className="tcg-admin-settings">
+              <CashierManagementPanel />
+              <section className="tcg-admin-panel">
+                <div className="tcg-admin-panel-heading">
+                  <p>REGLAS DE CAJA</p>
+                  <h2>Parámetros del turno</h2>
+                  <span>El fondo inicial es $300 MXN. Al alcanzar $3,000 MXN se registra un retiro para dejar $300; en USD el umbral es $50 y se dejan $15. El cambio se entrega en MXN.</span>
+                </div>
+              </section>
+            </div>
+          )}
         </div>
       </div>
     </main>

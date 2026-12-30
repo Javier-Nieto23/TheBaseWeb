@@ -1275,26 +1275,22 @@
 }
 
 .tcg-admin-brand {
-  display: grid;
-  justify-items: start;
-  margin: 0 0 29px 7px;
-  padding: 0;
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  margin: 0 0 29px;
+  padding: 0 3px;
   border: 0;
-  color: #f20d19;
   background: transparent;
   cursor: pointer;
-  font: 900 27px/.82 Arial, sans-serif;
-  letter-spacing: -.09em;
 }
 
-.tcg-admin-brand span {
-  color: #fff;
-  font-size: 13px;
-  letter-spacing: .22em;
-}
-
-.tcg-admin-brand strong {
-  font-size: 30px;
+.tcg-admin-brand img {
+  display: block;
+  width: 100%;
+  max-width: 152px;
+  height: auto;
+  object-fit: contain;
 }
 
 .tcg-admin-nav {
@@ -1519,9 +1515,10 @@
   border: 1px solid rgba(255, 255, 255, .08);
   border-radius: 11px;
   background:
-    radial-gradient(ellipse at 79% 46%, rgba(243, 18, 31, .48), transparent 24%),
-    radial-gradient(ellipse at 70% 100%, rgba(27, 84, 143, .45), transparent 33%),
-    linear-gradient(112deg, #121217 12%, #1d1015 56%, #31080d 100%);
+    linear-gradient(90deg, rgba(9, 9, 12, .92) 0%, rgba(9, 9, 12, .76) 39%, rgba(9, 9, 12, .2) 100%),
+    radial-gradient(ellipse at 79% 46%, rgba(243, 18, 31, .27), transparent 36%),
+    url('../images/POS/I3yT1yw1LZdTW577Xjno8uQb_0QjiwUzRsXlBbag3i1EDRBDODdOvEFxKAWn5w59E1AsynnLdUYbmXXR4YLYnQY0LIduBMReSdVVeo9J2bRuBb71lq8dinHdn1Ns36WTbAsjpEEHPJjYWFXwzZgu3ApFx7xozONeuCVe_Nf4Yhp57MpGBUezK85UmWP__us1.jpg') center 48% / cover no-repeat,
+    #121217;
 }
 
 .pos-hero::before,
@@ -2403,12 +2400,8 @@
   }
 
   .tcg-admin-brand {
-    margin: 0 0 9px 4px;
-    font-size: 20px;
-  }
-
-  .tcg-admin-brand strong {
-    font-size: 23px;
+    max-width: 150px;
+    margin: 0 auto 9px;
   }
 
   .tcg-admin-nav {
