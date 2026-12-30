@@ -433,6 +433,22 @@ CREATE TABLE IF NOT EXISTS public.tcg_sealed_inventory (
 CREATE INDEX IF NOT EXISTS tcg_sealed_inventory_available_idx
   ON public.tcg_sealed_inventory (active, id);
 
+CREATE TABLE IF NOT EXISTS public.accessories_inventory (
+  id BIGSERIAL PRIMARY KEY,
+  sku VARCHAR(80) NOT NULL UNIQUE,
+  name VARCHAR(255) NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  price_mxn NUMERIC(12, 2) NOT NULL CHECK (price_mxn > 0),
+  quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS accessories_inventory_name_idx
+  ON public.accessories_inventory (name);
+
 CREATE TABLE IF NOT EXISTS public.users (
   id SERIAL PRIMARY KEY,
   username VARCHAR(100) NOT NULL UNIQUE,
@@ -514,6 +530,7 @@ CREATE TABLE IF NOT EXISTS public.payment_order_items (
   inventory_id BIGINT REFERENCES public.magic_inventory(id) ON DELETE RESTRICT,
   pokemon_inventory_id BIGINT REFERENCES public.pokemon_inventory(id) ON DELETE RESTRICT,
   sealed_inventory_id BIGINT REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
+  accessory_inventory_id BIGINT REFERENCES public.accessories_inventory(id) ON DELETE RESTRICT,
   inventory_type VARCHAR(16) NOT NULL DEFAULT 'card',
   title VARCHAR(255) NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
@@ -529,6 +546,8 @@ ALTER TABLE public.payment_order_items
     REFERENCES public.pokemon_inventory(id) ON DELETE RESTRICT,
   ADD COLUMN IF NOT EXISTS sealed_inventory_id BIGINT
     REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS accessory_inventory_id BIGINT
+    REFERENCES public.accessories_inventory(id) ON DELETE RESTRICT,
   ADD COLUMN IF NOT EXISTS inventory_type VARCHAR(16) NOT NULL DEFAULT 'card';
 
 ALTER TABLE public.payment_order_items
@@ -540,22 +559,31 @@ ALTER TABLE public.payment_order_items
 
 ALTER TABLE public.payment_order_items
   ADD CONSTRAINT payment_order_items_inventory_type_check
-    CHECK (inventory_type IN ('card', 'pokemon', 'sealed')),
+    CHECK (inventory_type IN ('card', 'pokemon', 'sealed', 'accessory')),
   ADD CONSTRAINT payment_order_items_inventory_check CHECK (
     (inventory_type = 'card'
       AND inventory_id IS NOT NULL
       AND pokemon_inventory_id IS NULL
-      AND sealed_inventory_id IS NULL)
+      AND sealed_inventory_id IS NULL
+      AND accessory_inventory_id IS NULL)
     OR
     (inventory_type = 'pokemon'
       AND inventory_id IS NULL
       AND pokemon_inventory_id IS NOT NULL
-      AND sealed_inventory_id IS NULL)
+      AND sealed_inventory_id IS NULL
+      AND accessory_inventory_id IS NULL)
     OR
     (inventory_type = 'sealed'
       AND inventory_id IS NULL
       AND pokemon_inventory_id IS NULL
-      AND sealed_inventory_id IS NOT NULL)
+      AND sealed_inventory_id IS NOT NULL
+      AND accessory_inventory_id IS NULL)
+    OR
+    (inventory_type = 'accessory'
+      AND inventory_id IS NULL
+      AND pokemon_inventory_id IS NULL
+      AND sealed_inventory_id IS NULL
+      AND accessory_inventory_id IS NOT NULL)
   );
 
 CREATE INDEX IF NOT EXISTS payment_order_items_order_idx
@@ -568,3 +596,126 @@ CREATE INDEX IF NOT EXISTS payment_order_items_sealed_inventory_idx
 CREATE INDEX IF NOT EXISTS payment_order_items_pokemon_inventory_idx
   ON public.payment_order_items (pokemon_inventory_id)
   WHERE pokemon_inventory_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS payment_order_items_accessory_inventory_idx
+  ON public.payment_order_items (accessory_inventory_id)
+  WHERE accessory_inventory_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cash_register_sessions (
+  id UUID PRIMARY KEY,
+  cashier_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+  status VARCHAR(12) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  opening_mxn NUMERIC(12, 2) NOT NULL DEFAULT 300 CHECK (opening_mxn = 300),
+  opening_usd NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (opening_usd = 0),
+  balance_mxn NUMERIC(12, 2) NOT NULL DEFAULT 300 CHECK (balance_mxn >= 0),
+  balance_usd NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (balance_usd >= 0),
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  closed_at TIMESTAMPTZ,
+  closing_expected_mxn NUMERIC(12, 2),
+  closing_expected_usd NUMERIC(12, 2),
+  closing_counted_mxn NUMERIC(12, 2),
+  closing_counted_usd NUMERIC(12, 2),
+  closing_difference_mxn NUMERIC(12, 2),
+  closing_difference_usd NUMERIC(12, 2),
+  CHECK (
+    (status = 'open' AND closed_at IS NULL)
+    OR
+    (status = 'closed' AND closed_at IS NOT NULL)
+  )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS cash_register_one_open_per_cashier_idx
+  ON public.cash_register_sessions (cashier_user_id)
+  WHERE status = 'open';
+
+CREATE TABLE IF NOT EXISTS public.pos_sales (
+  id UUID PRIMARY KEY,
+  ticket_number BIGSERIAL UNIQUE NOT NULL,
+  register_id UUID NOT NULL REFERENCES public.cash_register_sessions(id) ON DELETE RESTRICT,
+  cashier_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+  total_mxn NUMERIC(12, 2) NOT NULL CHECK (total_mxn > 0),
+  change_mxn NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (change_mxn >= 0),
+  exchange_rate NUMERIC(18, 6),
+  exchange_rate_source VARCHAR(12) CHECK (exchange_rate_source IN ('banxico', 'manual')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS pos_sales_register_created_idx
+  ON public.pos_sales (register_id, created_at);
+
+CREATE TABLE IF NOT EXISTS public.pos_sale_items (
+  id BIGSERIAL PRIMARY KEY,
+  sale_id UUID NOT NULL REFERENCES public.pos_sales(id) ON DELETE CASCADE,
+  inventory_type VARCHAR(16) NOT NULL
+    CHECK (inventory_type IN ('card', 'pokemon', 'sealed', 'accessory')),
+  inventory_id BIGINT REFERENCES public.magic_inventory(id) ON DELETE RESTRICT,
+  pokemon_inventory_id BIGINT REFERENCES public.pokemon_inventory(id) ON DELETE RESTRICT,
+  sealed_inventory_id BIGINT REFERENCES public.tcg_sealed_inventory(id) ON DELETE RESTRICT,
+  accessory_inventory_id BIGINT REFERENCES public.accessories_inventory(id) ON DELETE RESTRICT,
+  title VARCHAR(255) NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  unit_price_usd NUMERIC(12, 2),
+  unit_price_mxn NUMERIC(12, 2) NOT NULL CHECK (unit_price_mxn > 0),
+  foil BOOLEAN NOT NULL DEFAULT FALSE,
+  CHECK (
+    (inventory_type = 'card'
+      AND inventory_id IS NOT NULL
+      AND pokemon_inventory_id IS NULL
+      AND sealed_inventory_id IS NULL
+      AND accessory_inventory_id IS NULL)
+    OR
+    (inventory_type = 'pokemon'
+      AND inventory_id IS NULL
+      AND pokemon_inventory_id IS NOT NULL
+      AND sealed_inventory_id IS NULL
+      AND accessory_inventory_id IS NULL)
+    OR
+    (inventory_type = 'sealed'
+      AND inventory_id IS NULL
+      AND pokemon_inventory_id IS NULL
+      AND sealed_inventory_id IS NOT NULL
+      AND accessory_inventory_id IS NULL)
+    OR
+    (inventory_type = 'accessory'
+      AND inventory_id IS NULL
+      AND pokemon_inventory_id IS NULL
+      AND sealed_inventory_id IS NULL
+      AND accessory_inventory_id IS NOT NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS pos_sale_items_sale_idx
+  ON public.pos_sale_items (sale_id);
+
+CREATE TABLE IF NOT EXISTS public.pos_sale_payments (
+  id BIGSERIAL PRIMARY KEY,
+  sale_id UUID NOT NULL REFERENCES public.pos_sales(id) ON DELETE CASCADE,
+  method VARCHAR(12) NOT NULL
+    CHECK (method IN ('cash_mxn', 'cash_usd', 'card', 'transfer')),
+  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+  amount_mxn NUMERIC(12, 2) NOT NULL CHECK (amount_mxn > 0),
+  exchange_rate NUMERIC(18, 6),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS pos_sale_payments_sale_idx
+  ON public.pos_sale_payments (sale_id);
+
+CREATE TABLE IF NOT EXISTS public.cash_register_movements (
+  id BIGSERIAL PRIMARY KEY,
+  register_id UUID NOT NULL REFERENCES public.cash_register_sessions(id) ON DELETE RESTRICT,
+  cashier_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+  sale_id UUID REFERENCES public.pos_sales(id) ON DELETE RESTRICT,
+  movement_type VARCHAR(20) NOT NULL
+    CHECK (movement_type IN (
+      'opening', 'cash_mxn_in', 'cash_usd_in', 'change_mxn_out',
+      'withdrawal_mxn', 'withdrawal_usd'
+    )),
+  currency VARCHAR(3) NOT NULL CHECK (currency IN ('MXN', 'USD')),
+  amount NUMERIC(12, 2) NOT NULL CHECK (amount <> 0),
+  balance_after NUMERIC(12, 2) NOT NULL CHECK (balance_after >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS cash_register_movements_register_idx
+  ON public.cash_register_movements (register_id, created_at);

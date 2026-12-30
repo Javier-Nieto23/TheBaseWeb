@@ -17,7 +17,7 @@ function getCartItemKey(item) {
 }
 
 function getUnitUsdPrice(item) {
-  if (item.inventory_type === 'sealed') {
+  if (item.inventory_type === 'sealed' || item.inventory_type === 'accessory') {
     return getUnitMxnPrice(item) === null ? null : 0
   }
 
@@ -45,7 +45,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const itemCount = cartItems.reduce((count, item) => count + item.cartQuantity, 0)
   const hasUnpricedItems = cartItems.some((item) => (
-    item.inventory_type === 'sealed'
+    item.inventory_type === 'sealed' || item.inventory_type === 'accessory'
       ? getUnitMxnPrice(item) === null
       : getUnitUsdPrice(item) === null
   ))
@@ -157,7 +157,9 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
                         <p>
                           {item.inventory_type === 'pokemon'
                             ? 'Pokémon TCG'
-                            : setName || item.tcg_name || 'Magic: The Gathering'}
+                            : item.inventory_type === 'accessory'
+                              ? `Accesorio${item.sku ? ` · SKU ${item.sku}` : ''}`
+                              : setName || item.tcg_name || 'Magic: The Gathering'}
                         </p>
                         <h2>{name}</h2>
                         <span>
@@ -272,7 +274,7 @@ function Cart({ cartItems, onChangeQuantity, onClearCart, onContinueShopping, on
               )}
               {paymentNotice && <p className="cart-payment-notice" role="status">{paymentNotice}</p>}
               <p className="cart-summary-note">
-                Los precios de cartas se convierten a MXN con la regla de tienda y Banxico. Los productos sellados usan el precio MXN capturado por The Base.
+                Los precios de cartas se convierten a MXN con la regla de tienda y Banxico. Los productos sellados y accesorios usan su precio MXN.
               </p>
             </aside>
           </div>

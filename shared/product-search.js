@@ -46,8 +46,23 @@ const singleSearchTerms = new Set([
   'singles',
 ])
 
+const accessorySearchTerms = new Set([
+  'accessory',
+  'accessories',
+  'accesorio',
+  'accesorios',
+  'binder',
+  'binders',
+  'fundas',
+  'protector',
+  'protectores',
+  'sleeve',
+  'sleeves',
+])
+
 const categorySearchTerms = new Set([
   ...singleSearchTerms,
+  ...accessorySearchTerms,
   'producto',
   'productos',
   'sealed',
@@ -84,15 +99,21 @@ export function getProductSearchIntent(search) {
   const normalizedTerms = terms.map((term) => term.normalized)
   const hasSealedTerm = normalizedTerms.some((term) => sealedSearchTerms.has(term))
   const hasSingleTerm = normalizedTerms.some((term) => singleSearchTerms.has(term))
+  const hasAccessoryTerm = normalizedTerms.some((term) => accessorySearchTerms.has(term))
 
-  if (!hasSealedTerm && !hasSingleTerm) return null
+  if (!hasSealedTerm && !hasSingleTerm && !hasAccessoryTerm) return null
 
   const isCommanderSearch = normalizedTerms.includes('commander')
     && (normalizedTerms.includes('deck') || normalizedTerms.length === 1)
+  const productType = hasAccessoryTerm
+    ? 'accessories'
+    : hasSealedTerm
+      ? 'sealed'
+      : 'cards'
 
   return {
-    productType: hasSealedTerm ? 'sealed' : 'cards',
-    category: hasSealedTerm && isCommanderSearch ? 'commander' : '',
+    productType,
+    category: productType === 'sealed' && isCommanderSearch ? 'commander' : '',
   }
 }
 

@@ -14,6 +14,7 @@ function makePool({
   inventoryRows = [],
   pokemonInventoryRows = [],
   sealedInventoryRows = [],
+  accessoryInventoryRows = [],
   orderRows = [],
   orderItemRows = [],
 } = {}) {
@@ -23,6 +24,9 @@ function makePool({
       statements.push({ sql, values })
       if (sql.includes('FROM public.tcg_sealed_inventory')) {
         return { rows: sealedInventoryRows, rowCount: sealedInventoryRows.length }
+      }
+      if (sql.includes('FROM public.accessories_inventory')) {
+        return { rows: accessoryInventoryRows, rowCount: accessoryInventoryRows.length }
       }
       if (sql.includes('FROM public.pokemon_inventory')) {
         return { rows: pokemonInventoryRows, rowCount: pokemonInventoryRows.length }
@@ -450,6 +454,71 @@ test('expired sealed reservations restore stock to the sealed inventory table', 
     && sql.includes('quantity = quantity + $1')
     && values[0] === 2
     && values[1] === '18'
+  )))
+})
+
+test('checkout reserves and records accessory inventory at its MXN price', async () => {
+  const pool = makePool({
+    accessoryInventoryRows: [{
+      id: '31',
+      name: 'Sleeves',
+      price_mxn: '125.50',
+      quantity: 4,
+    }],
+  })
+  const providerCalls = []
+  const payments = new Payments({
+    pool,
+    accessToken: 'test-access-token',
+    fetchImplementation: async (url, options) => {
+      providerCalls.push({ url, options })
+      return providerResponse({
+        id: 'preference-accessory',
+        sandbox_init_point: 'https://sandbox.mercadopago.com.mx/checkout/accessory',
+      })
+    },
+  })
+
+  const result = await payments.createCheckout(
+    { id: 7, email: 'player@example.com' },
+    { items: [{ id: '31', type: 'accessory', quantity: 2 }] },
+  )
+
+  const preference = JSON.parse(providerCalls[0].options.body)
+  const itemInsert = pool.statements.find(({ sql }) => (
+    sql.includes('INSERT INTO public.payment_order_items')
+  ))
+  assert.equal(result.totalMxn, '251.00')
+  assert.equal(result.totalUsd, null)
+  assert.equal(preference.items[0].id, 'accessory-31')
+  assert.equal(preference.items[0].unit_price, 125.5)
+  assert.equal(itemInsert.values[3], null)
+  assert.equal(itemInsert.values[4], 'accessory')
+  assert.equal(itemInsert.values[10], 31)
+  assert.ok(pool.statements.some(({ sql }) => (
+    sql.includes('UPDATE public.accessories_inventory')
+    && sql.includes('quantity = quantity - $1')
+  )))
+})
+
+test('expired accessory checkout reservations restore accessory stock', async () => {
+  const pool = makePool({
+    orderRows: [{ status: 'pending' }],
+    orderItemRows: [{
+      inventory_type: 'accessory',
+      accessory_inventory_id: '31',
+      quantity: 2,
+    }],
+  })
+  const payments = new Payments({ pool })
+
+  await payments.releaseOrder('order-123', 'expired')
+
+  assert.ok(pool.statements.some(({ sql, values }) => (
+    sql.includes('UPDATE public.accessories_inventory')
+    && sql.includes('quantity = quantity + $1')
+    && values[0] === 2
+    && values[1] === '31'
   )))
 })
 

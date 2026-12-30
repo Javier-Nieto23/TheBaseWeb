@@ -13,9 +13,21 @@ const tables = [
   { name: 'pokemon_inventory', key: 'id', sequence: true, optional: true },
   { name: 'tcg_sealed_catalog', key: 'id', sequence: true, optional: true },
   { name: 'tcg_sealed_inventory', key: 'id', sequence: true, optional: true },
+  { name: 'accessories_inventory', key: 'id', sequence: true, optional: true },
   { name: 'users', key: 'id', sequence: true },
   { name: 'payment_orders', key: 'id', sequence: false },
   { name: 'payment_order_items', key: 'id', sequence: true },
+  { name: 'cash_register_sessions', key: 'id', sequence: false, optional: true },
+  {
+    name: 'pos_sales',
+    key: 'ticket_number',
+    sequence: true,
+    sequenceColumn: 'ticket_number',
+    optional: true,
+  },
+  { name: 'pos_sale_items', key: 'id', sequence: true, optional: true },
+  { name: 'pos_sale_payments', key: 'id', sequence: true, optional: true },
+  { name: 'cash_register_movements', key: 'id', sequence: true, optional: true },
 ]
 const pageSize = 200
 
@@ -158,18 +170,18 @@ async function runMigration() {
         console.log(`Migrated ${count} row(s) from public.${table.name}.`)
       }
 
-      for (const { name, sequence } of tables) {
+      for (const { name, sequence, sequenceColumn = 'id' } of tables) {
         if (!sequence) continue
         await targetClient.query(
           `
             SELECT setval(
-              pg_get_serial_sequence($1, 'id'),
-              COALESCE(MAX(id), 1),
+              pg_get_serial_sequence($1, $2),
+              COALESCE(MAX(${quoteIdentifier(sequenceColumn)}), 1),
               COUNT(*) > 0
             )
             FROM public.${quoteIdentifier(name)}
           `,
-          [`public.${name}`],
+          [`public.${name}`, sequenceColumn],
         )
       }
 

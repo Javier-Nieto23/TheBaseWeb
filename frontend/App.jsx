@@ -227,8 +227,11 @@ function App() {
     )
   }
 
-  if (page === 'tcg-admin' && signedInUser?.role === 'admin') {
-    return <TcgAdmin onBack={() => setPage('dashboard')} />
+  if (
+    page === 'tcg-admin'
+    && (signedInUser?.role === 'admin' || signedInUser?.role === 'cashier')
+  ) {
+    return <TcgAdmin currentUser={signedInUser} onBack={() => setPage('dashboard')} />
   }
 
   return (

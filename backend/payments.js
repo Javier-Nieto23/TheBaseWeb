@@ -173,6 +173,9 @@ export class Payments {
         .filter((item) => item.type === 'pokemon')
         .map((item) => item.id)
       const sealedIds = cartItems.filter((item) => item.type === 'sealed').map((item) => item.id)
+      const accessoryIds = cartItems
+        .filter((item) => item.type === 'accessory')
+        .map((item) => item.id)
       const cardInventory = cardIds.length > 0
         ? await client.query(
           `
@@ -226,10 +229,23 @@ export class Payments {
           [sealedIds],
         )
         : { rows: [] }
+      const accessoryInventory = accessoryIds.length > 0
+        ? await client.query(
+          `
+            SELECT id, name, price_mxn::text AS price_mxn, quantity
+            FROM public.accessories_inventory
+            WHERE id = ANY($1::bigint[]) AND active = TRUE
+            ORDER BY id
+            FOR UPDATE
+          `,
+          [accessoryIds],
+        )
+        : { rows: [] }
       const inventoryByKey = new Map([
         ...cardInventory.rows.map((item) => [`card:${Number(item.id)}`, item]),
         ...pokemonInventory.rows.map((item) => [`pokemon:${Number(item.id)}`, item]),
         ...sealedInventory.rows.map((item) => [`sealed:${Number(item.id)}`, item]),
+        ...accessoryInventory.rows.map((item) => [`accessory:${Number(item.id)}`, item]),
       ])
 
       if (inventoryByKey.size !== cartItems.length) {
@@ -244,12 +260,13 @@ export class Payments {
         const type = requestedItem.type || 'card'
         const item = inventoryByKey.get(`${type}:${requestedItem.id}`)
         const quantity = requestedItem.quantity
-        const unitUsdCents = type === 'sealed'
+        const isMxnPriced = type === 'sealed' || type === 'accessory'
+        const unitUsdCents = isMxnPriced
           ? exchangeRate
             ? Math.round(toCents(item.price_mxn) / exchangeRate.rate)
             : null
           : toCents(item.foil ? item.foil_price : item.market_price)
-        const unitMxnCents = type === 'sealed'
+        const unitMxnCents = isMxnPriced
           ? toCents(item.price_mxn)
           : convertUsdPriceToMxnCents(
             item.foil ? item.foil_price : item.market_price,
@@ -320,6 +337,15 @@ export class Payments {
             `,
             [item.quantity, item.id],
           )
+        } else if (item.type === 'accessory') {
+          await client.query(
+            `
+              UPDATE public.accessories_inventory
+              SET quantity = quantity - $1, updated_at = CURRENT_TIMESTAMP
+              WHERE id = $2
+            `,
+            [item.quantity, item.id],
+          )
         } else if (item.type === 'pokemon') {
           await client.query(
             `
@@ -343,9 +369,10 @@ export class Payments {
           `
             INSERT INTO public.payment_order_items (
                 order_id, inventory_id, pokemon_inventory_id, sealed_inventory_id,
-                inventory_type, title, quantity, unit_price_usd, unit_price_mxn, foil
+                  inventory_type, title, quantity, unit_price_usd, unit_price_mxn, foil,
+                  accessory_inventory_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
           `,
           [
             orderId,
@@ -358,6 +385,7 @@ export class Payments {
             item.unitUsdCents === null ? null : fromCents(item.unitUsdCents),
             fromCents(item.unitMxnCents),
             item.foil,
+            item.type === 'accessory' ? item.id : null,
           ],
         )
       }
@@ -408,7 +436,7 @@ export class Payments {
       if (
         !Number.isSafeInteger(id) ||
         id < 1 ||
-        (type !== 'card' && type !== 'pokemon' && type !== 'sealed') ||
+        (type !== 'card' && type !== 'pokemon' && type !== 'sealed' && type !== 'accessory') ||
         !Number.isSafeInteger(item?.quantity) ||
         item.quantity < 1
       ) {
@@ -522,7 +550,8 @@ export class Payments {
   async restoreOrderItems(client, orderId) {
     const result = await client.query(
       `
-        SELECT inventory_id, pokemon_inventory_id, sealed_inventory_id, inventory_type, quantity
+        SELECT inventory_id, pokemon_inventory_id, sealed_inventory_id,
+          accessory_inventory_id, inventory_type, quantity
         FROM public.payment_order_items
         WHERE order_id = $1
       `,
@@ -538,6 +567,15 @@ export class Payments {
             WHERE id = $2
           `,
           [item.quantity, item.sealed_inventory_id],
+        )
+      } else if (item.inventory_type === 'accessory') {
+        await client.query(
+          `
+            UPDATE public.accessories_inventory
+            SET quantity = quantity + $1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2
+          `,
+          [item.quantity, item.accessory_inventory_id],
         )
       } else if (item.inventory_type === 'pokemon') {
         await client.query(

@@ -262,6 +262,27 @@ export class Auth {
     }
   }
 
+  requireCashier() {
+    return async (request, response, next) => {
+      try {
+        const user = await this.getSessionUser(request, response)
+        if (!user) {
+          response.status(401).json({ error: 'Inicia sesión para continuar.' })
+          return
+        }
+        if (user.role !== 'admin' && user.role !== 'cashier') {
+          response.status(403).json({ error: 'Tu cuenta no está autorizada para usar el punto de venta.' })
+          return
+        }
+
+        request.authUser = user
+        next()
+      } catch (error) {
+        next(error)
+      }
+    }
+  }
+
   async registerWithEmail(input, response) {
     const registration = validateRegistration(input)
     const passwordHash = await hashPassword(registration.password)

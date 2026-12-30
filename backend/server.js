@@ -6,6 +6,7 @@ import { pool } from './database.js'
 import { syncMagicCatalog } from './magic-catalog.js'
 import { PaymentError, Payments } from './payments.js'
 import { convertUsdPriceToMxnCents, fromCents } from './pricing.js'
+import { PointOfSale, PosError } from './pos.js'
 import { TcgCsvClient, TcgCsvError, syncTcgCsvCatalog } from './tcgcsv-catalog.js'
 import { getSearchTermGroups } from '../shared/product-search.js'
 
@@ -20,8 +21,10 @@ const auth = new Auth({ pool, googleAuthClient, googleClientId })
 const payments = new Payments({ pool })
 const requireAuth = auth.requireAuth()
 const requireAdmin = auth.requireAdmin()
+const requireCashier = auth.requireCashier()
 const tcgCsv = new TcgCsvClient()
 const pokemonCatalog = new JustTcgPokemonCatalog({ pool })
+const pointOfSale = new PointOfSale({ pool, payments })
 const defaultPageSize = 12
 const maxPageSize = 48
 const maxPageNumber = 10000
@@ -140,6 +143,16 @@ function respondTcgError(response, error, context, fallbackMessage) {
   response.status(500).json({ error: fallbackMessage })
 }
 
+function respondPosError(response, error, context, fallbackMessage) {
+  if (error instanceof PosError || error instanceof PaymentError || error instanceof TcgRequestError) {
+    response.status(error.status).json({ error: error.message })
+    return
+  }
+
+  console.error(`${context}:`, error.message)
+  response.status(500).json({ error: fallbackMessage })
+}
+
 function parseCatalogInput(body) {
   const tcg = typeof body?.tcg === 'string' ? body.tcg.trim() : ''
   const name = typeof body?.name === 'string' ? body.name.trim() : ''
@@ -178,6 +191,61 @@ function parseCatalogInput(body) {
     productType,
     description: description || null,
     imageUrl: imageUrl || null,
+  }
+}
+
+function parseAccessoryInput(body) {
+  const sku = typeof body?.sku === 'string' ? body.sku.trim().toUpperCase() : ''
+  const name = typeof body?.name === 'string' ? body.name.trim() : ''
+  const description = typeof body?.description === 'string' ? body.description.trim() : ''
+  const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : ''
+  const priceMxn = Number(body?.priceMxn)
+  const quantity = body?.quantity
+  const active = body?.active === undefined ? true : body.active
+
+  if (!sku || sku.length > 80 || !/^[A-Z0-9][A-Z0-9._/-]*$/.test(sku)) {
+    throw new TcgRequestError(400, 'Ingresa un SKU único de hasta 80 caracteres.')
+  }
+  if (!name || name.length > 255 || description.length > 5000) {
+    throw new TcgRequestError(400, 'El nombre es obligatorio y la descripción no puede superar 5,000 caracteres.')
+  }
+  if (
+    !Number.isFinite(priceMxn)
+    || priceMxn <= 0
+    || priceMxn > 100000000
+    || Math.round(priceMxn * 100) < 1
+    || !Number.isSafeInteger(quantity)
+    || quantity < 0
+    || quantity > 1000000
+    || typeof active !== 'boolean'
+  ) {
+    throw new TcgRequestError(400, 'El precio debe ser positivo y la existencia un entero entre 0 y 1,000,000.')
+  }
+  if (imageUrl) {
+    let parsedImageUrl
+    try {
+      parsedImageUrl = new URL(imageUrl)
+    } catch {
+      throw new TcgRequestError(400, 'La imagen debe ser una URL HTTPS válida.')
+    }
+    if (
+      parsedImageUrl.protocol !== 'https:'
+      || parsedImageUrl.username
+      || parsedImageUrl.password
+      || imageUrl.length > 2048
+    ) {
+      throw new TcgRequestError(400, 'La imagen debe ser una URL HTTPS pública de hasta 2048 caracteres.')
+    }
+  }
+
+  return {
+    sku,
+    name,
+    description,
+    imageUrl: imageUrl || null,
+    priceMxn: priceMxn.toFixed(2),
+    quantity,
+    active,
   }
 }
 
@@ -385,12 +453,122 @@ app.get('/api/payments/orders/:id', requireAuth, async (request, response) => {
   }
 })
 
+app.get('/api/pos/register', requireCashier, async (request, response) => {
+  try {
+    response.json(await pointOfSale.getRegister(request.authUser.id))
+  } catch (error) {
+    respondPosError(response, error, 'POS register lookup failed', 'No se pudo consultar la caja.')
+  }
+})
+
+app.post('/api/pos/register/open', requireCashier, async (request, response) => {
+  try {
+    response.status(201).json(
+      await pointOfSale.openRegister(request.authUser.id, request.body?.openingMxn),
+    )
+  } catch (error) {
+    respondPosError(response, error, 'POS register opening failed', 'No se pudo abrir la caja.')
+  }
+})
+
+app.post('/api/pos/register/withdraw', requireCashier, async (request, response) => {
+  try {
+    response.json(await pointOfSale.withdraw(request.authUser.id, request.body?.currency))
+  } catch (error) {
+    respondPosError(response, error, 'POS cash withdrawal failed', 'No se pudo registrar el retiro.')
+  }
+})
+
+app.post('/api/pos/register/close', requireCashier, async (request, response) => {
+  try {
+    response.json(await pointOfSale.closeRegister(request.authUser, request.body))
+  } catch (error) {
+    respondPosError(response, error, 'POS register closing failed', 'No se pudo realizar el corte de caja.')
+  }
+})
+
+app.get('/api/pos/exchange-rate', requireCashier, async (_request, response) => {
+  try {
+    response.json(await pointOfSale.getExchangeRate())
+  } catch (error) {
+    respondPosError(response, error, 'POS exchange-rate lookup failed', 'No se pudo consultar el tipo de cambio.')
+  }
+})
+
+app.get('/api/pos/catalog', requireCashier, async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, 24, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+  try {
+    response.json(await pointOfSale.listCatalog({ page, limit, search }))
+  } catch (error) {
+    respondPosError(response, error, 'POS catalog lookup failed', 'No se pudo cargar el catálogo de ventas.')
+  }
+})
+
+app.post('/api/pos/sales', requireCashier, async (request, response) => {
+  try {
+    response.status(201).json(await pointOfSale.createSale(request.authUser, request.body))
+  } catch (error) {
+    respondPosError(response, error, 'POS sale failed', 'No se pudo completar la venta.')
+  }
+})
+
 app.post('/api/payments/mercadopago/webhook', async (request, response) => {
   try {
     const result = await payments.processWebhook(request)
     response.status(200).json({ received: true, processed: result.processed })
   } catch (error) {
     respondPaymentError(response, error, 'Mercado Pago webhook failed', 'No se pudo procesar la notificación de pago.')
+  }
+})
+
+app.get('/api/accessories', async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({ error: 'La página, el límite o la búsqueda no son válidos.' })
+    return
+  }
+
+  const queryParameters = []
+  const searchConditions = buildSearchConditions(
+    search,
+    ['inventory.name', 'inventory.description', 'inventory.sku'],
+    queryParameters,
+  )
+  const whereClause = `WHERE inventory.active = TRUE${searchConditions ? ` AND ${searchConditions}` : ''}`
+  const limitParameter = queryParameters.length + 1
+  const offsetParameter = queryParameters.length + 2
+  const offset = (page - 1) * limit
+  try {
+    const [countResult, productsResult] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS total FROM public.accessories_inventory AS inventory ${whereClause}`,
+        queryParameters,
+      ),
+      pool.query(
+        `
+          SELECT id, 'accessory'::text AS inventory_type, name, description,
+            image_url, sku, 'Accesorio'::text AS product_type, price_mxn, quantity
+          FROM public.accessories_inventory AS inventory
+          ${whereClause}
+          ORDER BY inventory.name, inventory.id
+          LIMIT $${limitParameter} OFFSET $${offsetParameter}
+        `,
+        [...queryParameters, limit, offset],
+      ),
+    ])
+    response.json({
+      items: productsResult.rows,
+      page,
+      limit,
+      total: countResult.rows[0].total,
+    })
+  } catch (error) {
+    console.error('Accessory storefront lookup failed:', error.message)
+    response.status(500).json({ error: 'No se pudieron cargar los accesorios.' })
   }
 })
 
@@ -1078,6 +1256,218 @@ app.get('/api/admin/tcg/catalog/sync-status', requireAdmin, async (_request, res
 app.post('/api/admin/tcg/catalog/sync', requireAdmin, (_request, response) => {
   const started = startTcgCatalogSync(true)
   response.status(started ? 202 : 200).json({ sync: tcgCatalogSyncState })
+})
+
+app.get('/api/admin/cashiers', requireAdmin, async (request, response) => {
+  const search = request.query.search === undefined ? '' : request.query.search
+  if (typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({ error: 'La búsqueda no puede superar 100 caracteres.' })
+    return
+  }
+
+  const searchPattern = `%${search.trim()}%`
+  try {
+    const result = await pool.query(
+      `
+        SELECT id, username, full_name, email, role
+        FROM public.users
+        WHERE role IN ('cliente', 'cashier')
+          AND is_active = TRUE
+          AND (
+            $1 = '%%'
+            OR username ILIKE $1
+            OR full_name ILIKE $1
+            OR COALESCE(email, '') ILIKE $1
+          )
+        ORDER BY CASE WHEN role = 'cashier' THEN 0 ELSE 1 END, full_name, id
+        LIMIT 50
+      `,
+      [searchPattern],
+    )
+    response.json({ items: result.rows })
+  } catch (error) {
+    console.error('Cashier list lookup failed:', error.message)
+    response.status(500).json({ error: 'No se pudieron cargar los usuarios autorizables.' })
+  }
+})
+
+app.post('/api/admin/cashiers/:userId', requireAdmin, async (request, response) => {
+  const userId = parsePageParameter(request.params.userId, null, Number.MAX_SAFE_INTEGER)
+  const enabled = request.body?.enabled
+  if (userId === null || typeof enabled !== 'boolean') {
+    response.status(400).json({ error: 'El usuario y el estado de autorización deben ser válidos.' })
+    return
+  }
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const userResult = await client.query(
+      `
+        SELECT id FROM public.users
+        WHERE id = $1 AND role IN ('cliente', 'cashier') AND is_active = TRUE
+        FOR UPDATE
+      `,
+      [userId],
+    )
+    if (!userResult.rows[0]) {
+      await client.query('ROLLBACK')
+      response.status(404).json({ error: 'No se encontró una cuenta activa autorizable.' })
+      return
+    }
+    if (!enabled) {
+      const registerResult = await client.query(
+        `
+          SELECT id FROM public.cash_register_sessions
+          WHERE cashier_user_id = $1 AND status = 'open'
+          FOR UPDATE
+        `,
+        [userId],
+      )
+      if (registerResult.rows[0]) {
+        await client.query('ROLLBACK')
+        response.status(409).json({ error: 'Cierra la caja abierta antes de revocar el acceso de cajero.' })
+        return
+      }
+    }
+    const result = await client.query(
+      `
+        UPDATE public.users
+        SET role = $2
+        WHERE id = $1
+        RETURNING id, username, full_name, email, role
+      `,
+      [userId, enabled ? 'cashier' : 'cliente'],
+    )
+    await client.query('COMMIT')
+    response.json({ user: result.rows[0] })
+  } catch (error) {
+    await client.query('ROLLBACK')
+    console.error('Cashier authorization update failed:', error.message)
+    response.status(500).json({ error: 'No se pudo actualizar la autorización de caja.' })
+  } finally {
+    client.release()
+  }
+})
+
+app.get('/api/admin/accessories', requireAdmin, async (request, response) => {
+  const page = parsePageParameter(request.query.page, 1, maxPageNumber)
+  const limit = parsePageParameter(request.query.limit, defaultPageSize, maxPageSize)
+  const search = request.query.search === undefined ? '' : request.query.search
+  if (page === null || limit === null || typeof search !== 'string' || search.length > 100) {
+    response.status(400).json({ error: 'La página, el límite o la búsqueda no son válidos.' })
+    return
+  }
+
+  const queryParameters = []
+  const searchConditions = buildSearchConditions(
+    search,
+    ['inventory.name', 'inventory.description', 'inventory.sku'],
+    queryParameters,
+  )
+  const whereClause = searchConditions ? `WHERE ${searchConditions}` : ''
+  const limitParameter = queryParameters.length + 1
+  const offsetParameter = queryParameters.length + 2
+  const offset = (page - 1) * limit
+  try {
+    const [countResult, productsResult] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS total FROM public.accessories_inventory AS inventory ${whereClause}`,
+        queryParameters,
+      ),
+      pool.query(
+        `
+          SELECT id, sku, name, description, image_url, price_mxn, quantity, active
+          FROM public.accessories_inventory AS inventory
+          ${whereClause}
+          ORDER BY inventory.name, inventory.id
+          LIMIT $${limitParameter} OFFSET $${offsetParameter}
+        `,
+        [...queryParameters, limit, offset],
+      ),
+    ])
+    response.json({
+      items: productsResult.rows,
+      page,
+      limit,
+      total: countResult.rows[0].total,
+    })
+  } catch (error) {
+    console.error('Accessory inventory lookup failed:', error.message)
+    response.status(500).json({ error: 'No se pudo cargar el inventario de accesorios.' })
+  }
+})
+
+app.post('/api/admin/accessories', requireAdmin, async (request, response) => {
+  try {
+    const accessory = parseAccessoryInput(request.body)
+    const result = await pool.query(
+      `
+        INSERT INTO public.accessories_inventory (
+          sku, name, description, image_url, price_mxn, quantity, active
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, sku, name, description, image_url, price_mxn, quantity, active
+      `,
+      [
+        accessory.sku,
+        accessory.name,
+        accessory.description,
+        accessory.imageUrl,
+        accessory.priceMxn,
+        accessory.quantity,
+        accessory.active,
+      ],
+    )
+    response.status(201).json({ item: result.rows[0] })
+  } catch (error) {
+    if (error.code === '23505') {
+      response.status(409).json({ error: 'Ya existe un accesorio con ese SKU.' })
+      return
+    }
+    respondTcgError(response, error, 'Accessory creation failed', 'No se pudo guardar el accesorio.')
+  }
+})
+
+app.put('/api/admin/accessories/:id', requireAdmin, async (request, response) => {
+  const id = parsePageParameter(request.params.id, null, Number.MAX_SAFE_INTEGER)
+  if (id === null) {
+    response.status(400).json({ error: 'El identificador del accesorio no es válido.' })
+    return
+  }
+  try {
+    const accessory = parseAccessoryInput(request.body)
+    const result = await pool.query(
+      `
+        UPDATE public.accessories_inventory
+        SET sku = $2, name = $3, description = $4, image_url = $5,
+          price_mxn = $6, quantity = $7, active = $8, updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+        RETURNING id, sku, name, description, image_url, price_mxn, quantity, active
+      `,
+      [
+        id,
+        accessory.sku,
+        accessory.name,
+        accessory.description,
+        accessory.imageUrl,
+        accessory.priceMxn,
+        accessory.quantity,
+        accessory.active,
+      ],
+    )
+    if (!result.rows[0]) {
+      response.status(404).json({ error: 'No se encontró el accesorio.' })
+      return
+    }
+    response.json({ item: result.rows[0] })
+  } catch (error) {
+    if (error.code === '23505') {
+      response.status(409).json({ error: 'Ya existe un accesorio con ese SKU.' })
+      return
+    }
+    respondTcgError(response, error, 'Accessory update failed', 'No se pudo actualizar el accesorio.')
+  }
 })
 
 app.get('/api/admin/tcg/catalog', requireAdmin, async (request, response) => {

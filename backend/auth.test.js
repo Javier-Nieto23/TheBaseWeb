@@ -39,6 +39,20 @@ test('admin middleware allows an administrator and attaches the session user', a
   assert.deepEqual(request.authUser, user)
 })
 
+test('cashier middleware allows cashier and administrator accounts only', async () => {
+  for (const user of [{ id: 8, role: 'cashier' }, { id: 9, role: 'admin' }]) {
+    const auth = new Auth({ pool: {} })
+    auth.getSessionUser = async () => user
+    const request = {}
+    await auth.requireCashier()(request, {}, () => {})
+    assert.deepEqual(request.authUser, user)
+  }
+
+  const { response, nextCalled } = await runCashierMiddleware({ id: 10, role: 'cliente' })
+  assert.equal(response.statusCode, 403)
+  assert.equal(nextCalled, false)
+})
+
 test('production session cookies are secure and same-site', () => {
   const originalNodeEnv = process.env.NODE_ENV
   process.env.NODE_ENV = 'production'
@@ -60,6 +74,24 @@ test('production session cookies are secure and same-site', () => {
     }
   }
 })
+
+async function runCashierMiddleware(user) {
+  const auth = new Auth({ pool: {} })
+  auth.getSessionUser = async () => user
+  const response = {
+    statusCode: null,
+    status(statusCode) {
+      this.statusCode = statusCode
+      return this
+    },
+    json() {},
+  }
+  let nextCalled = false
+  await auth.requireCashier()({}, response, () => {
+    nextCalled = true
+  })
+  return { response, nextCalled }
+}
 
 test('email registration stores a password hash and accepts it at sign-in', async () => {
   const input = {

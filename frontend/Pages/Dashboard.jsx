@@ -120,9 +120,11 @@ async function fetchInventoryPage(
   }
   const endpoint = productType === 'sealed'
     ? '/api/sealed-products'
-    : cardGame === 'pokemon'
-      ? '/api/pokemon-cards'
-      : '/api/cards'
+    : productType === 'accessories'
+      ? '/api/accessories'
+      : cardGame === 'pokemon'
+        ? '/api/pokemon-cards'
+        : '/api/cards'
   const response = await apiFetch(`${endpoint}?${parameters}`, { signal })
   if (!response.ok) {
     throw new Error(`Product inventory request failed with status ${response.status}.`)
@@ -197,7 +199,9 @@ function InventoryCardImage({ card, name }) {
 
 function InventoryCard({ card, cartQuantity, onAdd }) {
   const name = card.card_name?.trim() || card.name
-  const setName = card.set_name || card.set_id || card.expansion || card.set_code
+  const setName = card.inventory_type === 'accessory'
+    ? card.sku ? `SKU ${card.sku}` : 'Accesorio'
+    : card.set_name || card.set_id || card.expansion || card.set_code
   const setDetails = [setName, card.number || card.collector_number].filter(Boolean).join(' · ')
   const price = card.price_mxn === null || card.price_mxn === undefined
     ? null
@@ -218,6 +222,8 @@ function InventoryCard({ card, cartQuantity, onAdd }) {
             ? 'AGOTADA'
             : isSingle
               ? card.foil ? 'FOIL' : 'NORMAL'
+              : card.inventory_type === 'accessory'
+                ? 'ACCESORIO'
               : card.product_type || card.rarity || card.tcg_name || card.tcg || 'PRODUCTO'}
         </span>
         <button
@@ -599,13 +605,13 @@ function Dashboard({
               {isSigningOut || isSignOutPending ? 'Cerrando sesión…' : signedIn ? 'Cerrar sesión' : 'Ingresar'}
             </span>
           </button>
-          {signedInUser?.role === 'admin' && (
+          {(signedInUser?.role === 'admin' || signedInUser?.role === 'cashier') && (
             <button
               className="icon-button"
               onClick={onOpenAdmin}
               type="button"
             >
-              Administrar TCG
+              {signedInUser.role === 'admin' ? 'Administrar TCG' : 'Punto de venta'}
             </button>
           )}
           <button
@@ -724,13 +730,20 @@ function Dashboard({
           <div className="category-list">
             {categories.map((category, index) => (
               <button
-                aria-pressed={index === 2 ? activeProductCategory === 'commander' : undefined}
+                aria-pressed={
+                  index === 2
+                    ? activeProductCategory === 'commander'
+                    : index === 3
+                      ? activeProductType === 'accessories'
+                      : undefined
+                }
                 className={`category-tile category-${index + 1}`}
                 key={category}
                 onClick={() => {
                   if (index === 0) selectProductType('cards')
                   if (index === 1) selectProductType('sealed')
                   if (index === 2) selectProductType('sealed', 'commander')
+                  if (index === 3) selectProductType('accessories')
                   document.getElementById('productos')?.scrollIntoView({ behavior: 'smooth' })
                 }}
                 type="button"
@@ -751,16 +764,20 @@ function Dashboard({
                   ? 'DECKS COMMANDER'
                   : activeProductType === 'sealed'
                     ? 'PRODUCTOS SELLADOS'
-                    : cardGame === 'pokemon'
-                      ? 'POKÉMON SINGLES'
-                      : 'CARTAS EN INVENTARIO'}
+                    : activeProductType === 'accessories'
+                      ? 'ACCESORIOS'
+                      : cardGame === 'pokemon'
+                        ? 'POKÉMON SINGLES'
+                        : 'CARTAS EN INVENTARIO'}
               </span>
               <h2>
                 {activeProductCategory === 'commander'
                   ? <>Encuentra tu próximo <em>deck Commander</em></>
                   : activeProductType === 'sealed'
                     ? <>Encuentra tu próximo <em>producto</em></>
-                    : <>Encuentra tu próxima <em>carta</em></>}
+                    : activeProductType === 'accessories'
+                      ? <>Encuentra tus próximos <em>accesorios</em></>
+                      : <>Encuentra tu próxima <em>carta</em></>}
               </h2>
             </div>
 
@@ -783,8 +800,16 @@ function Dashboard({
               >
                 Sellado
               </button>
+              <button
+                aria-pressed={activeProductType === 'accessories'}
+                className={activeProductType === 'accessories' ? 'filter-active' : ''}
+                onClick={() => selectProductType('accessories')}
+                type="button"
+              >
+                Accesorios
+              </button>
             </div>
-            <label className="inventory-game-select">
+            {activeProductType !== 'accessories' && <label className="inventory-game-select">
               <span>{activeProductType === 'sealed' ? 'Producto sellado de' : 'Singles de'}</span>
               <select
                 aria-label={`Selecciona el TCG de ${activeProductType === 'sealed' ? 'producto sellado' : 'Singles'}`}
@@ -798,7 +823,7 @@ function Dashboard({
                 <option value="magic">Magic: The Gathering</option>
                 <option value="pokemon">Pokémon</option>
               </select>
-            </label>
+            </label>}
             <span aria-live="polite" className="result-count">
               {inventoryLoading
                 ? 'Cargando productos...'
@@ -806,7 +831,9 @@ function Dashboard({
                   ? 'decks Commander'
                   : activeProductType === 'sealed'
                     ? 'productos'
-                    : 'cartas'
+                    : activeProductType === 'accessories'
+                      ? 'accesorios'
+                      : 'cartas'
                 }`}
             </span>
           </div>
@@ -860,7 +887,7 @@ function Dashboard({
                 >
                   {loadingMore
                     ? 'Cargando...'
-                    : `Cargar más ${activeProductType === 'sealed' ? 'productos' : 'cartas'}`}
+                    : `Cargar más ${activeProductType === 'cards' ? 'cartas' : 'productos'}`}
                 </button>
               )}
             </>
@@ -874,9 +901,11 @@ function Dashboard({
                     ? 'Aún no hay decks Commander disponibles.'
                     : activeProductType === 'sealed'
                       ? 'Aún no hay productos sellados disponibles.'
-                      : cardGame === 'pokemon'
-                        ? 'Aún no hay cartas Pokémon disponibles en el inventario.'
-                        : 'Aún no hay cartas agregadas al inventario.'}
+                      : activeProductType === 'accessories'
+                        ? 'Aún no hay accesorios disponibles.'
+                        : cardGame === 'pokemon'
+                          ? 'Aún no hay cartas Pokémon disponibles en el inventario.'
+                          : 'Aún no hay cartas agregadas al inventario.'}
               </p>
               {query.trim() && (
                 <button onClick={() => setQuery('')} type="button">

@@ -15,10 +15,18 @@ test('search intent recognizes sealed product and singles terms', () => {
     productType: 'sealed',
     category: 'commander',
   })
+  assert.deepEqual(getProductSearchIntent('fundas Dragon Shield'), {
+    productType: 'accessories',
+    category: '',
+  })
   assert.equal(getProductSearchIntent('Lightning Bolt'), null)
 })
 
 test('search terms remove category words and expand Spanish sealed synonyms', () => {
+  assert.deepEqual(getSearchTermGroups('accesorios fundas Dragon Shield'), [
+    ['Dragon'],
+    ['Shield'],
+  ])
   assert.deepEqual(getSearchTermGroups('producto sellado'), [])
   assert.deepEqual(getSearchTermGroups('sobre Dominaria'), [
     ['booster', 'pack'],
