@@ -20,6 +20,7 @@ async function fetchJson(path, options) {
 function StockControls({ product, onSave, onToggle, busy }) {
   const [priceMxn, setPriceMxn] = useState(product.price_mxn || '')
   const [quantity, setQuantity] = useState(product.quantity ?? 0)
+  const [barcode, setBarcode] = useState(product.barcode || '')
 
   return (
     <div className="tcg-stock-controls">
@@ -27,7 +28,7 @@ function StockControls({ product, onSave, onToggle, busy }) {
         className="tcg-stock-form"
         onSubmit={(event) => {
           event.preventDefault()
-          onSave(product.id, priceMxn, Number(quantity))
+          onSave(product.id, priceMxn, Number(quantity), barcode)
         }}
       >
         <label>
@@ -50,6 +51,15 @@ function StockControls({ product, onSave, onToggle, busy }) {
             step="1"
             type="number"
             value={quantity}
+          />
+        </label>
+        <label>
+          Código de barras
+          <input
+            autoComplete="off"
+            maxLength={100}
+            onChange={(event) => setBarcode(event.target.value)}
+            value={barcode}
           />
         </label>
         <button disabled={busy} type="submit">
@@ -84,9 +94,11 @@ function VariantStockForm({
   onSave,
   price,
   quantity,
+  barcode,
   saving,
 }) {
   const [stock, setStock] = useState(quantity ?? 0)
+  const [barcodeValue, setBarcodeValue] = useState(barcode || '')
   const hasReferencePrice = price !== null
     && price !== undefined
     && Number.isFinite(Number(price))
@@ -96,7 +108,7 @@ function VariantStockForm({
       className="tcg-single-variant-form"
       onSubmit={(event) => {
         event.preventDefault()
-        onSave(cardId, foil, Number(stock))
+        onSave(cardId, foil, Number(stock), barcodeValue)
       }}
     >
       <div className="tcg-single-variant-heading">
@@ -115,6 +127,15 @@ function VariantStockForm({
           value={stock}
         />
       </label>
+      <label>
+        Código de barras
+        <input
+          autoComplete="off"
+          maxLength={100}
+          onChange={(event) => setBarcodeValue(event.target.value)}
+          value={barcodeValue}
+        />
+      </label>
       <button disabled={saving || (!hasReferencePrice && Number(stock) > 0)} type="submit">
         {inventoryId ? 'Guardar' : 'Agregar'}
       </button>
@@ -130,29 +151,33 @@ function SingleVariantStockControls({
   normalInventoryId,
   normalPrice,
   normalQuantity,
+  normalBarcode,
+  foilBarcode,
   onSave,
   saving,
 }) {
   return (
     <div className="tcg-single-stock-list">
       <VariantStockForm
-        key={`${cardId}:normal:${normalQuantity ?? 0}`}
+        key={`${cardId}:normal:${normalQuantity ?? 0}:${normalBarcode || ''}`}
         cardId={cardId}
         foil={false}
         inventoryId={normalInventoryId}
         onSave={onSave}
         price={normalPrice}
         quantity={normalQuantity}
+        barcode={normalBarcode}
         saving={saving}
       />
       <VariantStockForm
-        key={`${cardId}:foil:${foilQuantity ?? 0}`}
+        key={`${cardId}:foil:${foilQuantity ?? 0}:${foilBarcode || ''}`}
         cardId={cardId}
         foil
         inventoryId={foilInventoryId}
         onSave={onSave}
         price={foilPrice}
         quantity={foilQuantity}
+        barcode={foilBarcode}
         saving={saving}
       />
     </div>
@@ -224,7 +249,7 @@ function PokemonCatalogPanel() {
           !data.sync.running
           && (data.sync.status === 'updated' || data.sync.status === 'partial')
         ) {
-          await loadCatalog('', 1)
+          await loadCatalog('', 1, 'all')
           setAppliedSearch('')
           setSearch('')
         }
@@ -267,7 +292,7 @@ function PokemonCatalogPanel() {
     }
   }
 
-  async function saveInventory(uuid, foil, quantity) {
+  async function saveInventory(uuid, foil, quantity, barcode) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -275,7 +300,7 @@ function PokemonCatalogPanel() {
       await fetchJson('/api/admin/pokemon/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uuid, foil, quantity }),
+        body: JSON.stringify({ uuid, foil, quantity, barcode }),
       })
       await loadCatalog()
       setNotice(`Existencias de la variante ${foil ? 'Foil' : 'Normal'} guardadas.`)
@@ -380,9 +405,11 @@ function PokemonCatalogPanel() {
                 <SingleVariantStockControls
                   cardId={card.uuid}
                   foilInventoryId={card.foil_inventory_id}
+                  foilBarcode={card.foil_barcode}
                   foilPrice={card.foil_price}
                   foilQuantity={card.foil_quantity}
                   normalInventoryId={card.normal_inventory_id}
+                  normalBarcode={card.normal_barcode}
                   normalPrice={card.market_price}
                   normalQuantity={card.normal_quantity}
                   onSave={saveInventory}
@@ -484,7 +511,7 @@ function MagicCatalogPanel() {
     }
   }
 
-  async function saveInventory(externalId, foil, quantity) {
+  async function saveInventory(externalId, foil, quantity, barcode) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -492,7 +519,7 @@ function MagicCatalogPanel() {
       await fetchJson('/api/admin/magic/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ externalId, foil, quantity }),
+        body: JSON.stringify({ externalId, foil, quantity, barcode }),
       })
       await loadCatalog()
       setNotice(`Existencias de la variante ${foil ? 'Foil' : 'Normal'} guardadas.`)
@@ -551,9 +578,11 @@ function MagicCatalogPanel() {
                 <SingleVariantStockControls
                   cardId={card.external_id}
                   foilInventoryId={card.foil_inventory_id}
+                  foilBarcode={card.foil_barcode}
                   foilPrice={card.foil_price}
                   foilQuantity={card.foil_quantity}
                   normalInventoryId={card.normal_inventory_id}
+                  normalBarcode={card.normal_barcode}
                   normalPrice={card.market_price}
                   normalQuantity={card.normal_quantity}
                   onSave={saveInventory}
@@ -585,6 +614,7 @@ function MagicCatalogPanel() {
 
 const emptyAccessory = {
   sku: '',
+  barcode: '',
   name: '',
   description: '',
   imageUrl: '',
@@ -671,6 +701,7 @@ function AccessoriesPanel() {
     setEditingId(accessory.id)
     setForm({
       sku: accessory.sku,
+      barcode: accessory.barcode || '',
       name: accessory.name,
       description: accessory.description || '',
       imageUrl: accessory.image_url || '',
@@ -723,6 +754,15 @@ function AccessoriesPanel() {
             onChange={(event) => setForm({ ...form, sku: event.target.value })}
             required
             value={form.sku}
+          />
+        </label>
+        <label>
+          Código de barras
+          <input
+            autoComplete="off"
+            maxLength={100}
+            onChange={(event) => setForm({ ...form, barcode: event.target.value })}
+            value={form.barcode}
           />
         </label>
         <label>
@@ -832,7 +872,7 @@ function AccessoriesPanel() {
                   : <span>Sin imagen</span>}
               </div>
               <div className="tcg-admin-product-details">
-                <p>SKU {accessory.sku} · {accessory.active ? 'Publicado' : 'Oculto'}</p>
+                <p>SKU {accessory.sku}{accessory.barcode ? ` · Código ${accessory.barcode}` : ''} · {accessory.active ? 'Publicado' : 'Oculto'}</p>
                 <h3>{accessory.name}</h3>
                 {accessory.description && <span>{accessory.description}</span>}
                 <span>{mxnFormatter.format(Number(accessory.price_mxn))} · {accessory.quantity} unidades</span>
@@ -1012,7 +1052,10 @@ function SaleReceipt({ receipt, onPrint }) {
           .filter(([, amount]) => Number(amount) > 0)
           .map(([method, amount]) => (
             <div className="pos-receipt-row" key={method}>
-              <span>{{ cash_mxn: 'Efectivo MXN', cash_usd: 'Efectivo USD', card: 'Tarjeta', transfer: 'Transferencia' }[method]}</span>
+            <span>
+              {{ cash_mxn: 'Efectivo MXN', cash_usd: 'Efectivo USD', card: 'Tarjeta', transfer: 'Transferencia' }[method]}
+              {method === 'card' && receipt.cardLastFour ? ` · termina en ${receipt.cardLastFour}` : ''}
+            </span>
               <strong>
                 {method === 'cash_usd'
                   ? `$${Number(amount).toFixed(2)} USD`
@@ -1087,10 +1130,11 @@ function ClosingReceipt({ receipt, onPrint, onDismiss }) {
   )
 }
 
-function PointOfSalePanel() {
+function PointOfSalePanel({ view = 'pos' }) {
   const pageSize = 24
   const [register, setRegister] = useState(null)
   const [catalog, setCatalog] = useState([])
+  const [catalogCategory, setCatalogCategory] = useState('all')
   const [search, setSearch] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -1101,7 +1145,7 @@ function PointOfSalePanel() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [cart, setCart] = useState([])
-  const [openingMxn, setOpeningMxn] = useState('300')
+  const openingMxn = '300'
   const [exchangeRateMode, setExchangeRateMode] = useState('banxico')
   const [manualExchangeRate, setManualExchangeRate] = useState('')
   const [banxicoRate, setBanxicoRate] = useState(null)
@@ -1110,16 +1154,24 @@ function PointOfSalePanel() {
   const [cashMxn, setCashMxn] = useState('')
   const [cashUsd, setCashUsd] = useState('')
   const [cardPayment, setCardPayment] = useState('')
+  const [cardLastFour, setCardLastFour] = useState('')
   const [transfer, setTransfer] = useState('')
+  const [paymentMethods, setPaymentMethods] = useState(['cash_mxn'])
+  const [paymentOpen, setPaymentOpen] = useState(false)
   const [saleReceipt, setSaleReceipt] = useState(null)
   const [closingReceipt, setClosingReceipt] = useState(null)
   const [countedMxn, setCountedMxn] = useState('')
   const [countedUsd, setCountedUsd] = useState('')
 
-  async function loadCatalog(searchTerm = appliedSearch, pageNumber = page) {
+  async function loadCatalog(
+    searchTerm = appliedSearch,
+    pageNumber = page,
+    category = catalogCategory,
+  ) {
     const parameters = new URLSearchParams({
       page: String(pageNumber),
       limit: String(pageSize),
+      category,
     })
     if (searchTerm.trim()) parameters.set('search', searchTerm.trim())
     const data = await fetchJson(`/api/pos/catalog?${parameters}`)
@@ -1142,7 +1194,11 @@ function PointOfSalePanel() {
         if (!active) return
         setRegister(data.register)
         if (data.register) {
-          const parameters = new URLSearchParams({ page: '1', limit: String(pageSize) })
+          const parameters = new URLSearchParams({
+            page: '1',
+            limit: String(pageSize),
+            category: 'all',
+          })
           const catalogData = await fetchJson(`/api/pos/catalog?${parameters}`)
           if (!active) return
           setCatalog(catalogData.items)
@@ -1280,6 +1336,37 @@ function PointOfSalePanel() {
     }
   }
 
+  async function selectCatalogCategory(category) {
+    setCatalogCategory(category)
+    setLoading(true)
+    setError('')
+    try {
+      await loadCatalog(appliedSearch, 1, category)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function togglePaymentMethod(method) {
+    const selected = paymentMethods.includes(method)
+    if (method === 'cash_mxn' && selected && paymentMethods.length === 1) return
+    const clearInput = {
+      cash_mxn: () => setCashMxn(''),
+      cash_usd: () => setCashUsd(''),
+      card: () => {
+        setCardPayment('')
+        setCardLastFour('')
+      },
+      transfer: () => setTransfer(''),
+    }[method]
+    if (selected) clearInput()
+    setPaymentMethods((current) => (
+      selected ? current.filter((item) => item !== method) : [...current, method]
+    ))
+  }
+
   function addToSale(product) {
     setCart((current) => {
       const existing = current.find((item) => (
@@ -1330,6 +1417,7 @@ function PointOfSalePanel() {
             card: Number(cardPayment) || 0,
             transfer: Number(transfer) || 0,
           },
+          cardLastFour,
           exchangeRateMode,
           manualExchangeRate: exchangeRateMode === 'manual' ? Number(manualExchangeRate) : null,
         }),
@@ -1340,7 +1428,10 @@ function PointOfSalePanel() {
       setCashMxn('')
       setCashUsd('')
       setCardPayment('')
+      setCardLastFour('')
       setTransfer('')
+      setPaymentMethods(['cash_mxn'])
+      setPaymentOpen(false)
       setNotice(`Venta #${receipt.ticketNumber} registrada.`)
       try {
         await Promise.all([refreshRegister(), loadCatalog()])
@@ -1408,14 +1499,7 @@ function PointOfSalePanel() {
   const formatMoney = (cents) => cents === null ? '—' : mxnFormatter.format(cents / 100)
 
   return (
-    <section className="tcg-admin-panel pos-panel">
-      <div className="tcg-admin-panel-heading">
-        <p>VENTA PRESENCIAL · CAJA POR CAJERO</p>
-        <h2>Terminal de ventas</h2>
-        <span>
-          Cobra Singles, producto sellado y accesorios. Los pagos electrónicos se registran manualmente; el cambio se entrega en MXN.
-        </span>
-      </div>
+    <section className={`pos-panel ${view === 'catalog' ? 'is-catalog-view' : ''}`}>
       {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
       {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
       {saleReceipt && <SaleReceipt receipt={saleReceipt} onPrint={printReceipt} />}
@@ -1435,264 +1519,409 @@ function PointOfSalePanel() {
           <p>La apertura requiere exactamente MXN $300.00. No se requiere fondo inicial en dólares.</p>
           <label>
             Fondo inicial MXN
-            <input
-              min="300"
-              onChange={(event) => setOpeningMxn(event.target.value)}
-              readOnly
-              type="number"
-              value={openingMxn}
-            />
+            <input min="300" readOnly type="number" value={openingMxn} />
           </label>
-          <button disabled={busy || Number(openingMxn) !== 300} type="submit">
-            {busy ? 'Abriendo caja...' : 'Abrir caja'}
+          <button disabled={busy} type="submit">
+            {busy ? 'Abriendo caja...' : 'Abrir caja con $300 MXN'}
           </button>
         </form>
       ) : (
         <>
           <div className="pos-register-overview">
-            <div>
-              <span>MXN disponibles en caja</span>
-              <strong>{mxnFormatter.format(Number(register.balance_mxn))}</strong>
-            </div>
-            <div>
-              <span>USD disponibles en caja</span>
-              <strong>${Number(register.balance_usd).toFixed(2)} USD</strong>
-            </div>
-            <div>
-              <span>Ventas de este turno</span>
-              <strong>{register.sales_count} · {mxnFormatter.format(register.sales_total_mxn)}</strong>
-            </div>
-            <div>
-              <span>Turno abierto</span>
-              <strong>{new Date(register.opened_at).toLocaleString('es-MX')}</strong>
-            </div>
+            <div><span>Fondo MXN</span><strong>{mxnFormatter.format(Number(register.balance_mxn))}</strong></div>
+            <div><span>Fondo USD</span><strong>${Number(register.balance_usd).toFixed(2)}</strong></div>
+            <div><span>Ventas del turno</span><strong>{register.sales_count} · {mxnFormatter.format(register.sales_total_mxn)}</strong></div>
+            <div><span>Turno iniciado</span><strong>{new Date(register.opened_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</strong></div>
           </div>
           {pendingWithdrawal && (
             <div className="pos-withdrawal-alert" role="alert">
               <strong>Retiro obligatorio antes de continuar</strong>
               {register.withdrawal_required.MXN && (
-                <p>
-                  Retira {mxnFormatter.format(Number(register.balance_mxn) - 300)} y deja MXN $300.00.
-                  <button disabled={busy} onClick={() => registerWithdrawal('MXN')} type="button">
-                    Confirmar retiro MXN
-                  </button>
+                <p>Retira {mxnFormatter.format(Number(register.balance_mxn) - 300)} y deja $300 MXN.
+                  <button disabled={busy} onClick={() => registerWithdrawal('MXN')} type="button">Registrar retiro MXN</button>
                 </p>
               )}
               {register.withdrawal_required.USD && (
-                <p>
-                  Retira ${(Number(register.balance_usd) - 15).toFixed(2)} y deja USD $15.00.
-                  <button disabled={busy} onClick={() => registerWithdrawal('USD')} type="button">
-                    Confirmar retiro USD
-                  </button>
+                <p>Retira ${(Number(register.balance_usd) - 15).toFixed(2)} USD y deja $15.
+                  <button disabled={busy} onClick={() => registerWithdrawal('USD')} type="button">Registrar retiro USD</button>
                 </p>
               )}
             </div>
           )}
           <div className="pos-workspace">
-            <section className="pos-catalog">
-              <div className="pos-section-heading">
-                <div>
-                  <span className="pos-kicker">CATÁLOGO</span>
-                  <h3>Agregar productos</h3>
+            <div className="pos-catalog-column">
+              {view === 'pos' && (
+                <section className="pos-hero">
+                  <div className="pos-hero-copy">
+                    <span>THE BASE · TU TIENDA TCG DE CONFIANZA</span>
+                    <h1>Punto de Venta <em>The Base</em></h1>
+                    <p>Juega. Colecciona. Vende. Todo lo que necesitas para tu tienda TCG en un solo lugar.</p>
+                    <div className="pos-hero-chips"><span>Singles</span><span>Producto sellado</span><span>Accesorios</span></div>
+                  </div>
+                  <div aria-hidden="true" className="pos-hero-orbit">
+                    <span>TCG</span><i>✦</i><b>★</b>
+                  </div>
+                </section>
+              )}
+              <section className="pos-catalog">
+                <div className="pos-catalog-topline">
+                  <div>
+                    <span className="pos-kicker">{view === 'catalog' ? 'CATÁLOGO' : 'CATÁLOGO EN VENTA'}</span>
+                    <h2>{view === 'catalog' ? 'Explora productos' : 'Productos disponibles'}</h2>
+                  </div>
+                  <span>{total} productos con existencias</span>
                 </div>
-                <span>{total} productos</span>
-              </div>
-              <form className="tcg-reference-search" onSubmit={searchCatalog}>
-                <label>
-                  <span>Buscar por nombre, set o SKU</span>
+                <form className="pos-universal-search" onSubmit={searchCatalog} role="search">
+                  <span aria-hidden="true">⌕</span>
                   <input
+                    aria-label="Buscar por nombre, código de barras, número de carta o expansión"
+                    autoComplete="off"
+                    autoFocus={view === 'catalog'}
                     maxLength={100}
                     onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Buscar cartas, productos o códigos..."
                     type="search"
                     value={search}
                   />
-                </label>
-                <button disabled={loading} type="submit">Buscar</button>
-              </form>
-              {loading ? (
-                <p className="tcg-admin-empty" role="status">Cargando productos...</p>
-              ) : catalog.length === 0 ? (
-                <p className="tcg-admin-empty">No se encontraron productos con existencias.</p>
-              ) : (
-                <div className="pos-product-list">
-                  {catalog.map((product) => {
-                    const isSingle = product.inventory_type === 'card' || product.inventory_type === 'pokemon'
-                    const price = isSingle
-                      ? rateIsValid
-                        ? Number(product.price_usd) < 1
-                          ? 10
-                          : Number(product.price_usd) * effectiveRate
-                        : null
-                      : Number(product.price_mxn)
-                    return (
-                      <article className="pos-product-row" key={`${product.inventory_type}:${product.id}`}>
-                        <div className="pos-product-image">
-                          {product.image_url
-                            ? <img alt="" loading="lazy" src={product.image_url} />
-                            : <span>Sin imagen</span>}
-                        </div>
-                        <div className="pos-product-copy">
-                          <span>{product.inventory_type === 'accessory'
-                            ? `SKU ${product.sku}`
-                            : `${product.tcg_name || product.inventory_type} · ${product.product_type || ''}`}
-                          </span>
-                          <strong>{product.name}{product.foil ? ' · Foil' : ''}</strong>
-                          <small>
-                            {price === null
-                              ? `${Number(product.price_usd).toFixed(2)} USD · falta tipo de cambio`
-                              : mxnFormatter.format(price)}
-                            {' · '}{product.quantity} disponibles
-                          </small>
-                        </div>
-                        <button
-                          aria-label={`Agregar ${product.name} a la venta`}
-                          disabled={cart.find((item) => (
-                            item.id === product.id && item.inventory_type === product.inventory_type
-                          ))?.cartQuantity >= product.quantity}
-                          onClick={() => addToSale(product)}
-                          type="button"
-                        >
-                          +
-                        </button>
-                      </article>
-                    )
-                  })}
+                  <kbd>Enter</kbd>
+                  <button disabled={loading} type="submit">Buscar</button>
+                </form>
+                <div aria-label="Categorías de TCG" className="pos-tcg-categories" role="tablist">
+                  {[
+                    { id: 'all', label: 'Todos', mark: '✦' },
+                    { id: 'pokemon', label: 'Pokémon', mark: '◉' },
+                    { id: 'magic', label: 'Magic', mark: '♠' },
+                    { id: 'onepiece', label: 'One Piece', mark: '☠' },
+                    { id: 'gundam', label: 'Gundam', mark: '✧' },
+                    { id: 'other', label: 'Otros TCG', mark: '▧' },
+                  ].map((category) => (
+                    <button
+                      aria-selected={catalogCategory === category.id}
+                      className={catalogCategory === category.id ? 'is-active' : ''}
+                      key={category.id}
+                      onClick={() => selectCatalogCategory(category.id)}
+                      role="tab"
+                      type="button"
+                    >
+                      <span aria-hidden="true">{category.mark}</span>{category.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-              {!loading && total > pageSize && (
-                <div className="pokemon-catalog-pagination">
-                  <button disabled={page <= 1} onClick={() => changePage(page - 1)} type="button">Anterior</button>
-                  <span>Página {page} de {Math.ceil(total / pageSize)}</span>
-                  <button disabled={page >= Math.ceil(total / pageSize)} onClick={() => changePage(page + 1)} type="button">Siguiente</button>
-                </div>
-              )}
-            </section>
-            <form className="pos-checkout" onSubmit={completeSale}>
-              <div className="pos-section-heading">
-                <div>
-                  <span className="pos-kicker">COBRO</span>
-                  <h3>Venta actual</h3>
-                </div>
-                <span>{cart.reduce((sum, item) => sum + item.cartQuantity, 0)} artículos</span>
+                {loading ? (
+                  <p className="tcg-admin-empty" role="status">Cargando catálogo...</p>
+                ) : catalog.length === 0 ? (
+                  <p className="tcg-admin-empty">
+                    No hay productos disponibles en esta categoría. Revisa otras colecciones o actualiza el inventario.
+                  </p>
+                ) : (
+                  <div className="pos-product-grid">
+                    {catalog.map((product) => {
+                      const isSingle = product.inventory_type === 'card' || product.inventory_type === 'pokemon'
+                      const price = isSingle
+                        ? rateIsValid
+                          ? Number(product.price_usd) < 1 ? 10 : Number(product.price_usd) * effectiveRate
+                          : null
+                        : Number(product.price_mxn)
+                      const cartItem = cart.find((item) => (
+                        item.id === product.id && item.inventory_type === product.inventory_type
+                      ))
+                      const isAvailable = Number(product.quantity) > 0
+                      return (
+                        <article className="pos-product-card" key={`${product.inventory_type}:${product.id}`}>
+                          <div className="pos-product-card-image">
+                            {product.image_url
+                              ? <img alt={product.name} loading="lazy" src={product.image_url} />
+                              : <span>Imagen no disponible</span>}
+                            <span className={`pos-product-kind kind-${product.inventory_type}`}>
+                              {product.inventory_type === 'sealed' ? 'Sellado' : isSingle ? 'Single' : 'Accesorio'}
+                            </span>
+                            <span className={`pos-stock-badge ${isAvailable ? '' : 'is-empty'}`}>
+                              {isAvailable ? `${product.quantity} disponibles` : 'Agotado'}
+                            </span>
+                          </div>
+                          <div className="pos-product-card-details">
+                            <span>{product.tcg_name || product.sku || 'The Base'}{product.set_name ? ` · ${product.set_name}` : ''}</span>
+                            <h3>{product.name}{product.foil ? ' · Foil' : ''}</h3>
+                            <div className="pos-product-card-footer">
+                              <strong>{price === null ? 'Tipo de cambio pendiente' : mxnFormatter.format(price)}</strong>
+                              <button
+                                aria-label={`Agregar ${product.name} al carrito`}
+                                disabled={!isAvailable || cartItem?.cartQuantity >= product.quantity}
+                                onClick={() => addToSale(product)}
+                                type="button"
+                              >
+                                {cartItem ? `Agregado · ${cartItem.cartQuantity}` : '+ Agregar'}
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                )}
+                {!loading && total > pageSize && (
+                  <div className="pokemon-catalog-pagination">
+                    <button disabled={page <= 1} onClick={() => changePage(page - 1)} type="button">Anterior</button>
+                    <span>Página {page} de {Math.ceil(total / pageSize)}</span>
+                    <button disabled={page >= Math.ceil(total / pageSize)} onClick={() => changePage(page + 1)} type="button">Siguiente</button>
+                  </div>
+                )}
+              </section>
+            </div>
+            <aside aria-label="Carrito de compra" className="pos-checkout">
+              <div className="pos-cart-heading">
+                <div><span>THE BASE · VENTA</span><h2>Carrito de compra</h2></div>
+                <span>{cart.reduce((sum, item) => sum + item.cartQuantity, 0)}</span>
               </div>
               {cart.length === 0 ? (
-                <p className="pos-empty-cart">Agrega productos del catálogo para iniciar una venta.</p>
+                <div className="pos-empty-cart"><span>▱</span><strong>Tu carrito está vacío</strong><p>Agrega cartas o productos para iniciar la venta.</p></div>
               ) : (
                 <div className="pos-sale-lines">
                   {cartLines.map((item) => (
-                    <div className="pos-sale-line" key={`${item.inventory_type}:${item.id}`}>
-                      <div>
+                    <article className="pos-sale-line" key={`${item.inventory_type}:${item.id}`}>
+                      <div className="pos-sale-line-image">
+                        {item.image_url ? <img alt="" loading="lazy" src={item.image_url} /> : <span>TCG</span>}
+                      </div>
+                      <div className="pos-sale-line-copy">
                         <strong>{item.name}{item.foil ? ' · Foil' : ''}</strong>
-                        <span>
-                          {item.unitPriceCents === null
-                            ? 'Calculando precio MXN…'
-                            : mxnFormatter.format(item.unitPriceCents / 100)}
-                        </span>
+                        <span>{item.unitPriceCents === null ? 'Tipo de cambio pendiente' : mxnFormatter.format(item.unitPriceCents / 100)}</span>
+                        <div className="pos-sale-quantity">
+                          <button aria-label={`Restar ${item.name}`} onClick={() => changeSaleQuantity(item, item.cartQuantity - 1)} type="button">−</button>
+                          <output>{item.cartQuantity}</output>
+                          <button
+                            aria-label={`Sumar ${item.name}`}
+                            disabled={item.cartQuantity >= item.quantity}
+                            onClick={() => changeSaleQuantity(item, item.cartQuantity + 1)}
+                            type="button"
+                          >+</button>
+                          <button aria-label={`Eliminar ${item.name}`} className="pos-remove-item" onClick={() => changeSaleQuantity(item, 0)} type="button">×</button>
+                        </div>
                       </div>
-                      <div className="pos-sale-quantity">
-                        <button onClick={() => changeSaleQuantity(item, item.cartQuantity - 1)} type="button">−</button>
-                        <output>{item.cartQuantity}</output>
-                        <button
-                          disabled={item.cartQuantity >= item.quantity}
-                          onClick={() => changeSaleQuantity(item, item.cartQuantity + 1)}
-                          type="button"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
+                    </article>
                   ))}
                 </div>
               )}
-              <div className="pos-sale-total">
-                <span>Total</span>
-                <strong>{formatMoney(totalCents)}</strong>
-              </div>
-              <label className="pos-rate-select">
-                Tipo de cambio para Singles / USD
-                <select
-                  onChange={(event) => setExchangeRateMode(event.target.value)}
-                  value={exchangeRateMode}
-                >
-                  <option value="banxico">Banxico FIX automático</option>
-                  <option value="manual">Capturar tipo manual</option>
-                </select>
-              </label>
-              {exchangeRateMode === 'manual' ? (
-                <label className="pos-rate-select">
-                  1 USD equivale a MXN
-                  <input
-                    min="0.000001"
-                    onChange={(event) => setManualExchangeRate(event.target.value)}
-                    required={needsRate}
-                    step="0.000001"
-                    type="number"
-                    value={manualExchangeRate}
-                  />
-                </label>
-              ) : (
-                <p className="pos-rate-display">
-                  {rateLoading
-                    ? 'Consultando Banxico…'
-                    : rateIsValid
-                      ? `1 USD = ${effectiveRate.toFixed(4)} MXN${banxicoRate?.date ? ` · ${banxicoRate.date}` : ''}`
-                      : 'Tipo de cambio Banxico no disponible'}
-                </p>
+              {cart.some((item) => item.inventory_type === 'card' || item.inventory_type === 'pokemon') && (
+                <details className="pos-rate-settings">
+                  <summary>Tipo de cambio para Singles</summary>
+                  <label className="pos-rate-select">
+                    Modo de conversión
+                    <select onChange={(event) => setExchangeRateMode(event.target.value)} value={exchangeRateMode}>
+                      <option value="banxico">Banxico FIX automático</option>
+                      <option value="manual">Capturar tipo manual</option>
+                    </select>
+                  </label>
+                  {exchangeRateMode === 'manual' ? (
+                    <label className="pos-rate-select">
+                      1 USD equivale a MXN
+                      <input min="0.000001" onChange={(event) => setManualExchangeRate(event.target.value)} required={needsRate} step="0.000001" type="number" value={manualExchangeRate} />
+                    </label>
+                  ) : (
+                    <p className="pos-rate-display">
+                      {rateLoading ? 'Consultando Banxico…' : rateIsValid ? `1 USD = ${effectiveRate.toFixed(4)} MXN${banxicoRate?.date ? ` · ${banxicoRate.date}` : ''}` : 'Tipo de cambio Banxico no disponible'}
+                    </p>
+                  )}
+                  {rateError && exchangeRateMode === 'banxico' && <p className="pos-rate-error" role="alert">{rateError}</p>}
+                </details>
               )}
-              {rateError && exchangeRateMode === 'banxico' && (
-                <p className="pos-rate-error" role="alert">{rateError}</p>
-              )}
-              <div className="pos-tender-grid">
-                <label>Efectivo MXN
-                  <input min="0" onChange={(event) => setCashMxn(event.target.value)} step="0.01" type="number" value={cashMxn} />
-                </label>
-                <label>Efectivo USD
-                  <input min="0" onChange={(event) => setCashUsd(event.target.value)} step="0.01" type="number" value={cashUsd} />
-                </label>
-                <label>Tarjeta (MXN)
-                  <input min="0" onChange={(event) => setCardPayment(event.target.value)} step="0.01" type="number" value={cardPayment} />
-                </label>
-                <label>Transferencia (MXN)
-                  <input min="0" onChange={(event) => setTransfer(event.target.value)} step="0.01" type="number" value={transfer} />
-                </label>
-              </div>
-              <div className="pos-payment-summary">
-                <span>Restante en efectivo</span>
-                <strong>{formatMoney(remainingCashCents)}</strong>
-                <span>Cambio a entregar en MXN</span>
-                <strong>{formatMoney(changeCents)}</strong>
+              <div className="pos-cart-totals">
+                <div><span>Subtotal</span><strong>{formatMoney(totalCents)}</strong></div>
+                <div className="pos-cart-total"><span>Total</span><strong>{formatMoney(totalCents)}</strong></div>
               </div>
               <button
                 className="pos-complete-sale"
-                disabled={
-                  busy || pendingWithdrawal || !cart.length || totalCents === null
-                  || (needsRate && !rateIsValid) || !enoughPayment || !changeAvailable
-                }
-                type="submit"
+                disabled={busy || pendingWithdrawal || !cart.length || totalCents === null || (needsRate && !rateIsValid)}
+                onClick={() => setPaymentOpen(true)}
+                type="button"
               >
-                {busy ? 'Procesando venta…' : 'Cobrar y descontar inventario'}
+                ▣ &nbsp; Cobrar <span>→</span>
               </button>
-              {!changeAvailable && changeCents > 0 && (
-                <p className="pos-rate-error" role="alert">No hay suficiente MXN en caja para entregar ese cambio.</p>
-              )}
-            </form>
+              {changeCents > 0 && !changeAvailable && <p className="pos-rate-error">No hay suficiente MXN para entregar el cambio seleccionado.</p>}
+              <p className="pos-inventory-note">El inventario se descuenta al confirmar y registrar la venta.</p>
+            </aside>
           </div>
           <section className="pos-closing-card">
-            <div>
-              <span className="pos-kicker">CIERRE DE TURNO</span>
-              <h3>Corte final de caja</h3>
-              <p>Cuenta físicamente MXN y USD. El ticket mostrará el saldo esperado y cualquier diferencia.</p>
-            </div>
+            <div><span className="pos-kicker">CIERRE DE TURNO</span><h3>Corte final de caja</h3><p>Cuenta físicamente MXN y USD. El ticket mostrará el saldo esperado y cualquier diferencia.</p></div>
             <form onSubmit={closeRegister}>
-              <label>MXN contado
-                <input min="0" onChange={(event) => setCountedMxn(event.target.value)} required step="0.01" type="number" value={countedMxn} />
-              </label>
-              <label>USD contado
-                <input min="0" onChange={(event) => setCountedUsd(event.target.value)} required step="0.01" type="number" value={countedUsd} />
-              </label>
+              <label>MXN contado<input min="0" onChange={(event) => setCountedMxn(event.target.value)} required step="0.01" type="number" value={countedMxn} /></label>
+              <label>USD contado<input min="0" onChange={(event) => setCountedUsd(event.target.value)} required step="0.01" type="number" value={countedUsd} /></label>
               <button disabled={busy} type="submit">Cerrar caja y generar ticket</button>
             </form>
           </section>
+        </>
+      )}
+      {paymentOpen && (
+        <div className="pos-payment-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !busy) setPaymentOpen(false)
+        }}>
+          <form aria-labelledby="pos-payment-title" aria-modal="true" className="pos-payment-modal" onSubmit={completeSale} role="dialog">
+            <button aria-label="Cerrar cobro" className="pos-modal-close" disabled={busy} onClick={() => setPaymentOpen(false)} type="button">×</button>
+            <span className="pos-kicker">CONFIRMA EL COBRO</span>
+            <h2 id="pos-payment-title">¿Cómo pagará el cliente?</h2>
+            <p>Selecciona una o más formas de pago. El cambio se entrega siempre en pesos.</p>
+            <div className="pos-payment-methods">
+              {[
+                { id: 'cash_mxn', label: 'Efectivo MXN', icon: '$' },
+                { id: 'cash_usd', label: 'Efectivo USD', icon: '＄' },
+                { id: 'card', label: 'Tarjeta', icon: '▣' },
+                { id: 'transfer', label: 'Transferencia', icon: '⇄' },
+              ].map((method) => (
+                <button
+                  aria-pressed={paymentMethods.includes(method.id)}
+                  className={paymentMethods.includes(method.id) ? 'is-active' : ''}
+                  key={method.id}
+                  onClick={() => togglePaymentMethod(method.id)}
+                  type="button"
+                ><span>{method.icon}</span>{method.label}</button>
+              ))}
+            </div>
+            <div className="pos-tender-grid">
+              {paymentMethods.includes('cash_mxn') && <label>Efectivo MXN<input min="0" onChange={(event) => setCashMxn(event.target.value)} step="0.01" type="number" value={cashMxn} /></label>}
+              {paymentMethods.includes('cash_usd') && <label>Efectivo USD<input min="0" onChange={(event) => setCashUsd(event.target.value)} step="0.01" type="number" value={cashUsd} /></label>}
+              {paymentMethods.includes('card') && (
+                <>
+                  <label>Tarjeta (MXN)<input min="0" onChange={(event) => setCardPayment(event.target.value)} step="0.01" type="number" value={cardPayment} /></label>
+                  <label>Últimos 4 dígitos del ticket<input autoComplete="off" inputMode="numeric" maxLength={4} onChange={(event) => setCardLastFour(event.target.value.replace(/\D/g, '').slice(0, 4))} pattern="\d{4}" placeholder="0000" required={Number(cardPayment) > 0} value={cardLastFour} /></label>
+                </>
+              )}
+              {paymentMethods.includes('transfer') && <label>Transferencia (MXN)<input min="0" onChange={(event) => setTransfer(event.target.value)} step="0.01" type="number" value={transfer} /></label>}
+            </div>
+            <div className="pos-payment-summary">
+              <span>Total de venta</span><strong>{formatMoney(totalCents)}</strong>
+              <span>Restante en efectivo</span><strong>{formatMoney(remainingCashCents)}</strong>
+              <span>Cambio en MXN</span><strong>{formatMoney(changeCents)}</strong>
+            </div>
+            {!enoughPayment && <p className="pos-rate-error" role="alert">El pago recibido todavía no cubre el total.</p>}
+            {!changeAvailable && changeCents > 0 && <p className="pos-rate-error" role="alert">No hay suficiente fondo MXN para entregar este cambio.</p>}
+            <div className="pos-modal-actions">
+              <button className="tcg-button-secondary" disabled={busy} onClick={() => setPaymentOpen(false)} type="button">Volver al carrito</button>
+              <button className="pos-complete-sale" disabled={
+                busy || pendingWithdrawal || !cart.length || totalCents === null
+                || (needsRate && !rateIsValid) || !enoughPayment || !changeAvailable
+                || (cardCents > 0 && !/^\d{4}$/.test(cardLastFour))
+              } type="submit">{busy ? 'Procesando...' : 'Confirmar venta'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function SalesHistoryPanel() {
+  const [sales, setSales] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    fetchJson('/api/pos/sales')
+      .then((data) => {
+        if (active) setSales(data.sales)
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  return (
+    <section className="tcg-admin-panel pos-management-panel">
+      <div className="pos-management-heading">
+        <span className="pos-kicker">HISTORIAL DE CAJA</span>
+        <h2>Ventas recientes</h2>
+        <p>Consulta tickets, métodos de pago y referencias de terminal.</p>
+      </div>
+      {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
+      {loading ? <p className="tcg-admin-empty">Cargando ventas...</p> : sales.length === 0 ? (
+        <p className="tcg-admin-empty">Todavía no hay ventas registradas.</p>
+      ) : (
+        <div className="pos-history-list">
+          {sales.map((sale) => (
+            <article className="pos-history-row" key={sale.id}>
+              <div className="pos-history-ticket">
+                <span>Ticket #{sale.ticket_number}</span>
+                <small>{new Date(sale.created_at).toLocaleString('es-MX')} · {sale.cashier}</small>
+              </div>
+              <div className="pos-history-items">
+                {sale.items.map((item, index) => (
+                  <span key={`${sale.id}-${item.title}-${index}`}>
+                    {item.quantity} × {item.title}{item.foil ? ' · Foil' : ''}
+                  </span>
+                ))}
+              </div>
+              <div className="pos-history-payments">
+                {sale.payments.map((payment) => (
+                  <span key={`${sale.id}-${payment.method}`}>
+                    {payment.method === 'card'
+                      ? `Tarjeta ···· ${payment.card_last_four || '----'}`
+                      : { cash_mxn: 'Efectivo MXN', cash_usd: 'Efectivo USD', transfer: 'Transferencia' }[payment.method]}
+                  </span>
+                ))}
+              </div>
+              <strong>{mxnFormatter.format(Number(sale.total_mxn))}</strong>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function PosReportsPanel() {
+  const [report, setReport] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    fetchJson('/api/pos/reports')
+      .then((data) => {
+        if (active) setReport(data)
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  return (
+    <section className="tcg-admin-panel pos-management-panel">
+      <div className="pos-management-heading">
+        <span className="pos-kicker">RENDIMIENTO</span>
+        <h2>Reportes de venta</h2>
+        <p>Resumen de ventas de hoy y acumuladas por forma de pago.</p>
+      </div>
+      {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
+      {loading ? <p className="tcg-admin-empty">Preparando reporte...</p> : report && (
+        <>
+          <div className="pos-report-cards">
+            <article><span>Ventas de hoy</span><strong>{report.today_sales_count}</strong></article>
+            <article><span>Ingreso de hoy</span><strong>{mxnFormatter.format(Number(report.today_sales_total_mxn))}</strong></article>
+            <article><span>Ventas acumuladas</span><strong>{report.sales_count}</strong></article>
+            <article><span>Ingreso acumulado</span><strong>{mxnFormatter.format(Number(report.sales_total_mxn))}</strong></article>
+          </div>
+          <div className="pos-report-tenders">
+            <h3>Ingresos por forma de pago</h3>
+            {Object.entries({
+              cash_mxn: 'Efectivo MXN',
+              cash_usd: 'Efectivo USD (convertido a MXN)',
+              card: 'Tarjeta',
+              transfer: 'Transferencia',
+            }).map(([method, label]) => (
+              <div key={method}><span>{label}</span><strong>{mxnFormatter.format(Number(report.payments[method] || 0))}</strong></div>
+            ))}
+          </div>
         </>
       )}
     </section>
@@ -1702,7 +1931,8 @@ function PointOfSalePanel() {
 function TcgAdmin({ currentUser, onBack }) {
   const sealedCatalogPageSize = 12
   const isAdmin = currentUser.role === 'admin'
-  const [activeSection, setActiveSection] = useState(isAdmin ? 'singles' : 'sales')
+  const [activeSection, setActiveSection] = useState('pos')
+  const [activeInventorySection, setActiveInventorySection] = useState('singles')
   const [categories, setCategories] = useState([])
   const [catalog, setCatalog] = useState([])
   const [catalogTotal, setCatalogTotal] = useState(0)
@@ -1886,7 +2116,7 @@ function TcgAdmin({ currentUser, onBack }) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  async function saveInventory(catalogId, priceMxn, quantity) {
+  async function saveInventory(catalogId, priceMxn, quantity, barcode) {
     setSaving(true)
     setError('')
     setNotice('')
@@ -1898,6 +2128,7 @@ function TcgAdmin({ currentUser, onBack }) {
           catalogId,
           priceMxn: Number(priceMxn),
           quantity,
+          barcode,
         }),
       })
       await loadCatalog()
@@ -1940,59 +2171,91 @@ function TcgAdmin({ currentUser, onBack }) {
     }
   }
 
+  const sectionTitles = {
+    pos: 'Punto de Venta',
+    catalog: 'Catálogo',
+    inventory: 'Inventario',
+    sales: 'Ventas',
+    reports: 'Reportes',
+    settings: 'Configuración',
+  }
+  const sidebarItems = [
+    { id: 'pos', label: 'Punto de Venta', icon: '▣' },
+    { id: 'catalog', label: 'Catálogo', icon: '▦' },
+    ...(isAdmin ? [{ id: 'inventory', label: 'Inventario', icon: '▤' }] : []),
+    { id: 'sales', label: 'Ventas', icon: '▧' },
+    { id: 'reports', label: 'Reportes', icon: '▥' },
+    ...(isAdmin ? [{ id: 'settings', label: 'Configuración', icon: '⚙' }] : []),
+  ]
+
   return (
     <main className="tcg-admin-page">
-      <header className="tcg-admin-header">
-        <button className="tcg-admin-back" onClick={onBack} type="button">
-          ← Volver a la tienda
+      <aside className="tcg-admin-sidebar">
+        <button aria-label="The Base" className="tcg-admin-brand" onClick={() => setActiveSection('pos')} type="button">
+          <span>THE</span><strong>BASE</strong>
         </button>
-        <p>THE BASE · {isAdmin ? 'ADMINISTRACIÓN' : 'PUNTO DE VENTA'}</p>
-        <h1>{isAdmin ? 'Administración TCG' : 'Punto de venta'}</h1>
-        <span>
-          {isAdmin
-            ? 'Gestiona inventario, accesorios y ventas desde una sola pantalla.'
-            : `Caja de ${currentUser.fullName || currentUser.username}.`}
-        </span>
-      </header>
-
-      {isAdmin && categoriesError && (
-        <div className="tcg-admin-message is-error" role="alert">
-          No se pudo cargar la categoría de TCGCSV: {categoriesError}
+        <nav aria-label="Secciones de TCGAdmin" className="tcg-admin-nav">
+          {sidebarItems.map((item) => (
+            <button
+              aria-current={activeSection === item.id ? 'page' : undefined}
+              className={activeSection === item.id ? 'is-active' : ''}
+              key={item.id}
+              onClick={() => setActiveSection(item.id)}
+              type="button"
+            >
+              <span aria-hidden="true">{item.icon}</span>{item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="tcg-sidebar-promo">
+          <span>✦</span>
+          <strong>La experiencia TCG empieza aquí.</strong>
+          <p>Colecciona. Juega. Comparte.</p>
         </div>
-      )}
-      {isAdmin && error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
-      {isAdmin && notice && <div className="tcg-admin-message" role="status">{notice}</div>}
-
-      <nav aria-label="Secciones de administración" className="tcg-admin-sections">
-        {[
-          ...(isAdmin
-            ? [
+        <div className="tcg-sidebar-footer">THE BASE · TCG STORE</div>
+      </aside>
+      <div className="tcg-admin-main">
+        <header className="tcg-admin-topbar">
+          <div className="tcg-admin-topbar-title">
+            <button className="tcg-admin-back" onClick={onBack} type="button">← Tienda</button>
+            <span>{sectionTitles[activeSection]}</span>
+          </div>
+          <div className="tcg-admin-user">
+            <span className="tcg-admin-avatar">{(currentUser.fullName || currentUser.username || 'U').slice(0, 1).toUpperCase()}</span>
+            <span>{currentUser.fullName || currentUser.username}</span>
+          </div>
+        </header>
+        <div className="tcg-admin-content">
+      {activeSection === 'inventory' && isAdmin && (
+        <>
+          {categoriesError && <div className="tcg-admin-message is-error" role="alert">No se pudo cargar la categoría TCGCSV: {categoriesError}</div>}
+          {error && <div className="tcg-admin-message is-error" role="alert">{error}</div>}
+          {notice && <div className="tcg-admin-message" role="status">{notice}</div>}
+          <nav aria-label="Categorías de inventario" className="tcg-inventory-nav">
+            {[
               { id: 'singles', label: 'Singles' },
               { id: 'sealed', label: 'Producto sellado' },
               { id: 'accessories', label: 'Accesorios' },
-            ]
-            : []),
-          { id: 'sales', label: 'Ventas / Caja' },
-        ].map((section) => (
-          <button
-            aria-pressed={activeSection === section.id}
-            className={activeSection === section.id ? 'is-active' : ''}
-            key={section.id}
-            onClick={() => setActiveSection(section.id)}
-            type="button"
-          >
-            {section.label}
-          </button>
-        ))}
-      </nav>
+            ].map((item) => (
+              <button
+                aria-pressed={activeInventorySection === item.id}
+                className={activeInventorySection === item.id ? 'is-active' : ''}
+                key={item.id}
+                onClick={() => setActiveInventorySection(item.id)}
+                type="button"
+              >{item.label}</button>
+            ))}
+          </nav>
+        </>
+      )}
 
-      {activeSection === 'singles' && (
+      {activeSection === 'inventory' && activeInventorySection === 'singles' && (
         <div className="tcg-admin-section-content">
           <PokemonCatalogPanel />
           <MagicCatalogPanel />
         </div>
       )}
-      {activeSection === 'sealed' && (
+      {activeSection === 'inventory' && activeInventorySection === 'sealed' && (
         <div className="tcg-admin-section-content">
       <section className="tcg-admin-panel">
         <div className="tcg-admin-panel-heading">
@@ -2209,13 +2472,26 @@ function TcgAdmin({ currentUser, onBack }) {
       </section>
         </div>
       )}
-      {activeSection === 'accessories' && <AccessoriesPanel />}
-      {activeSection === 'sales' && (
-        <div className="tcg-admin-section-content">
-          <PointOfSalePanel />
-          {isAdmin && <CashierManagementPanel />}
+      {(activeSection === 'pos' || activeSection === 'catalog') && (
+        <PointOfSalePanel view={activeSection} />
+      )}
+      {activeSection === 'inventory' && activeInventorySection === 'accessories' && <AccessoriesPanel />}
+      {activeSection === 'sales' && <SalesHistoryPanel />}
+      {activeSection === 'reports' && <PosReportsPanel />}
+      {activeSection === 'settings' && isAdmin && (
+        <div className="tcg-admin-settings">
+          <CashierManagementPanel />
+          <section className="tcg-admin-panel">
+            <div className="tcg-admin-panel-heading">
+              <p>REGLAS DE CAJA</p>
+              <h2>Parámetros del turno</h2>
+              <span>El fondo inicial es $300 MXN. Al alcanzar $3,000 MXN se registra un retiro para dejar $300; en USD el umbral es $50 y se dejan $15. El cambio se entrega en MXN.</span>
+            </div>
+          </section>
         </div>
       )}
+        </div>
+      </div>
     </main>
   )
 }

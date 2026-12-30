@@ -9,6 +9,7 @@ const registerThresholds = {
 
 const allowedInventoryTypes = new Set(['card', 'pokemon', 'sealed', 'accessory'])
 const allowedPaymentMethods = ['cash_mxn', 'cash_usd', 'card', 'transfer']
+const catalogCategories = new Set(['all', 'pokemon', 'magic', 'onepiece', 'gundam', 'other'])
 
 export class PosError extends Error {
   constructor(status, message) {
@@ -84,6 +85,8 @@ function createCatalogCte() {
         image_small_url,
         tcg AS tcg_name,
         NULL::text AS sku,
+        collector_number,
+        COALESCE(barcode, external_id)::text AS barcode,
         CASE WHEN foil THEN foil_price ELSE market_price END AS price_usd,
         NULL::numeric AS price_mxn,
         foil,
@@ -103,6 +106,8 @@ function createCatalogCte() {
         NULL::text,
         game,
         NULL::text,
+        number,
+        COALESCE(barcode, card_id)::text,
         CASE WHEN foil THEN foil_price ELSE market_price END,
         NULL::numeric,
         foil,
@@ -122,6 +127,8 @@ function createCatalogCte() {
         NULL::text,
         catalog.tcg_name,
         NULL::text,
+        NULL::text,
+        COALESCE(inventory.barcode, external_product_id::text),
         NULL::numeric,
         inventory.price_mxn,
         FALSE,
@@ -140,6 +147,8 @@ function createCatalogCte() {
         image_url,
         NULL::text,
         'Accesorios'::text,
+        COALESCE(barcode, sku),
+        NULL::text,
         sku,
         NULL::numeric,
         price_mxn,
@@ -158,12 +167,38 @@ function buildSearchWhere(search, queryParameters) {
       queryParameters.push(`%${term}%`)
       return `$${queryParameters.length}`
     })
-    const columns = ['name', 'set_name', 'product_type', 'description', 'tcg_name', 'sku']
+    const columns = [
+      'name',
+      'set_name',
+      'product_type',
+      'description',
+      'tcg_name',
+      'sku',
+      'collector_number',
+      'barcode',
+    ]
     const conditions = columns.flatMap((column) => (
       terms.map((term) => `inventory.${column} ILIKE ${term}`)
     ))
     return `(${conditions.join(' OR ')})`
   }).join(' AND ')
+}
+
+function buildCategoryFilter(category) {
+  const expressions = {
+    pokemon: "inventory.tcg_name ILIKE '%pokemon%'",
+    magic: "inventory.tcg_name ILIKE '%magic%'",
+    onepiece: "inventory.tcg_name ILIKE '%one piece%' OR inventory.tcg_name ILIKE '%onepiece%'",
+    gundam: "inventory.tcg_name ILIKE '%gundam%'",
+    other: `NOT (
+      inventory.tcg_name ILIKE '%pokemon%'
+      OR inventory.tcg_name ILIKE '%magic%'
+      OR inventory.tcg_name ILIKE '%one piece%'
+      OR inventory.tcg_name ILIKE '%onepiece%'
+      OR inventory.tcg_name ILIKE '%gundam%'
+    )`,
+  }
+  return expressions[category] || ''
 }
 
 function asNumber(value) {
@@ -291,18 +326,23 @@ export class PointOfSale {
     return this.getRegister(userId)
   }
 
-  async listCatalog({ page = 1, limit = 24, search = '' } = {}) {
+  async listCatalog({ page = 1, limit = 24, search = '', category = 'all' } = {}) {
     if (
       !Number.isSafeInteger(page) || page < 1 || page > 10000
       || !Number.isSafeInteger(limit) || limit < 1 || limit > 48
       || typeof search !== 'string' || search.length > 100
+      || !catalogCategories.has(category)
     ) {
       throw new PosError(400, 'La página, el límite o la búsqueda no son válidos.')
     }
 
     const queryParameters = []
     const searchConditions = buildSearchWhere(search, queryParameters)
-    const whereClause = searchConditions ? `WHERE ${searchConditions}` : ''
+    const filters = []
+    if (searchConditions) filters.push(`(${searchConditions})`)
+    const categoryFilter = buildCategoryFilter(category)
+    if (categoryFilter) filters.push(`(${categoryFilter})`)
+    const whereClause = filters.length ? `WHERE ${filters.join(' AND ')}` : ''
     const limitParameter = queryParameters.length + 1
     const offsetParameter = queryParameters.length + 2
     const offset = (page - 1) * limit
@@ -334,6 +374,81 @@ export class PointOfSale {
       total: countResult.rows[0].total,
       page,
       limit,
+    }
+  }
+
+  async listSales(user) {
+    const isAdmin = user.role === 'admin'
+    const result = await this.pool.query(
+      `
+        SELECT sales.id, sales.ticket_number, sales.total_mxn::text AS total_mxn,
+          sales.change_mxn::text AS change_mxn, sales.created_at,
+          users.full_name AS cashier,
+          COALESCE(items.lines, '[]'::json) AS items,
+          COALESCE(payments.tenders, '[]'::json) AS payments
+        FROM public.pos_sales AS sales
+        JOIN public.users AS users ON users.id = sales.cashier_user_id
+        LEFT JOIN LATERAL (
+          SELECT json_agg(json_build_object(
+            'title', sale_items.title,
+            'quantity', sale_items.quantity,
+            'unit_price_mxn', sale_items.unit_price_mxn::text,
+            'foil', sale_items.foil
+          ) ORDER BY sale_items.id) AS lines
+          FROM public.pos_sale_items AS sale_items
+          WHERE sale_items.sale_id = sales.id
+        ) AS items ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT json_agg(json_build_object(
+            'method', sale_payments.method,
+            'amount', sale_payments.amount::text,
+            'amount_mxn', sale_payments.amount_mxn::text,
+            'card_last_four', sale_payments.card_last_four
+          ) ORDER BY sale_payments.id) AS tenders
+          FROM public.pos_sale_payments AS sale_payments
+          WHERE sale_payments.sale_id = sales.id
+        ) AS payments ON TRUE
+        WHERE $1::boolean OR sales.cashier_user_id = $2
+        ORDER BY sales.created_at DESC
+        LIMIT 100
+      `,
+      [isAdmin, user.id],
+    )
+    return result.rows
+  }
+
+  async getReports(user) {
+    const isAdmin = user.role === 'admin'
+    const [salesResult, paymentsResult] = await Promise.all([
+      this.pool.query(
+        `
+          SELECT COUNT(*)::int AS sales_count,
+            COALESCE(SUM(total_mxn), 0)::text AS sales_total_mxn,
+            COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE)::int AS today_sales_count,
+            COALESCE(SUM(total_mxn) FILTER (WHERE created_at >= CURRENT_DATE), 0)::text
+              AS today_sales_total_mxn
+          FROM public.pos_sales
+          WHERE $1::boolean OR cashier_user_id = $2
+        `,
+        [isAdmin, user.id],
+      ),
+      this.pool.query(
+        `
+          SELECT payments.method, COALESCE(SUM(payments.amount_mxn), 0)::text AS amount_mxn
+          FROM public.pos_sale_payments AS payments
+          JOIN public.pos_sales AS sales ON sales.id = payments.sale_id
+          WHERE $1::boolean OR sales.cashier_user_id = $2
+          GROUP BY payments.method
+        `,
+        [isAdmin, user.id],
+      ),
+    ])
+    return {
+      ...salesResult.rows[0],
+      payments: Object.fromEntries(paymentsResult.rows.map((row) => [
+        row.method,
+        asNumber(row.amount_mxn),
+      ])),
     }
   }
 
@@ -401,6 +516,13 @@ export class PointOfSale {
   async createSale(user, input) {
     const items = parseItems(input?.items)
     const tender = parsePayments(input?.payments)
+    const cardLastFour = tender.card > 0 ? input?.cardLastFour : null
+    if (
+      tender.card > 0
+      && (typeof cardLastFour !== 'string' || !/^\d{4}$/.test(cardLastFour))
+    ) {
+      throw new PosError(400, 'Ingresa los últimos cuatro dígitos del comprobante de la terminal.')
+    }
     const rateMode = input?.exchangeRateMode || 'banxico'
     if (rateMode !== 'banxico' && rateMode !== 'manual') {
       throw new PosError(400, 'Selecciona un tipo de cambio válido.')
@@ -643,9 +765,9 @@ export class PointOfSale {
         await client.query(
           `
             INSERT INTO public.pos_sale_payments (
-              sale_id, method, amount, amount_mxn, exchange_rate
+              sale_id, method, amount, amount_mxn, exchange_rate, card_last_four
             )
-            VALUES ($1, $2, $3, $4, $5)
+            VALUES ($1, $2, $3, $4, $5, $6)
           `,
           [
             saleId,
@@ -653,6 +775,7 @@ export class PointOfSale {
             fromCents(tender[method]),
             fromCents(amountMxnCents),
             method === 'cash_usd' ? exchangeRate.toFixed(6) : null,
+            method === 'card' ? cardLastFour : null,
           ],
         )
       }
@@ -734,6 +857,7 @@ export class PointOfSale {
           method,
           fromCents(tender[method]),
         ])),
+        cardLastFour: tender.card > 0 ? cardLastFour : null,
         totalMxn: fromCents(totalCents),
         changeMxn: fromCents(changeCents),
         exchangeRate: needsRate ? exchangeRate : null,

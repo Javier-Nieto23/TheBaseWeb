@@ -199,6 +199,7 @@ function parseAccessoryInput(body) {
   const name = typeof body?.name === 'string' ? body.name.trim() : ''
   const description = typeof body?.description === 'string' ? body.description.trim() : ''
   const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : ''
+  const barcode = parseBarcode(body?.barcode)
   const priceMxn = Number(body?.priceMxn)
   const quantity = body?.quantity
   const active = body?.active === undefined ? true : body.active
@@ -243,10 +244,24 @@ function parseAccessoryInput(body) {
     name,
     description,
     imageUrl: imageUrl || null,
+    barcode,
     priceMxn: priceMxn.toFixed(2),
     quantity,
     active,
   }
+}
+
+function parseBarcode(value) {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string') {
+    throw new TcgRequestError(400, 'El código de barras debe tener hasta 100 caracteres alfanuméricos.')
+  }
+  const barcode = value.trim()
+  if (!barcode) return null
+  if (barcode.length > 100 || !/^[A-Za-z0-9._/-]+$/.test(barcode)) {
+    throw new TcgRequestError(400, 'El código de barras debe tener hasta 100 caracteres alfanuméricos.')
+  }
+  return barcode
 }
 
 function parseInventoryInput(body) {
@@ -257,6 +272,7 @@ function parseInventoryInput(body) {
       : NaN
   const priceMxn = Number(body?.priceMxn)
   const quantity = body?.quantity
+  const barcode = parseBarcode(body?.barcode)
 
   if (
     !Number.isSafeInteger(catalogId) ||
@@ -271,7 +287,7 @@ function parseInventoryInput(body) {
     throw new TcgRequestError(400, 'El precio debe ser mayor a $0 MXN y la cantidad un entero entre 0 y 1,000,000.')
   }
 
-  return { catalogId, priceMxn: priceMxn.toFixed(2), quantity }
+  return { catalogId, priceMxn: priceMxn.toFixed(2), quantity, barcode }
 }
 
 function startTcgCatalogSync(force = false) {
@@ -499,10 +515,27 @@ app.get('/api/pos/catalog', requireCashier, async (request, response) => {
   const page = parsePageParameter(request.query.page, 1, maxPageNumber)
   const limit = parsePageParameter(request.query.limit, 24, maxPageSize)
   const search = request.query.search === undefined ? '' : request.query.search
+  const category = request.query.category === undefined ? 'all' : request.query.category
   try {
-    response.json(await pointOfSale.listCatalog({ page, limit, search }))
+    response.json(await pointOfSale.listCatalog({ page, limit, search, category }))
   } catch (error) {
     respondPosError(response, error, 'POS catalog lookup failed', 'No se pudo cargar el catálogo de ventas.')
+  }
+})
+
+app.get('/api/pos/sales', requireCashier, async (request, response) => {
+  try {
+    response.json({ sales: await pointOfSale.listSales(request.authUser) })
+  } catch (error) {
+    respondPosError(response, error, 'POS sales lookup failed', 'No se pudieron cargar las ventas.')
+  }
+})
+
+app.get('/api/pos/reports', requireCashier, async (request, response) => {
+  try {
+    response.json(await pointOfSale.getReports(request.authUser))
+  } catch (error) {
+    respondPosError(response, error, 'POS report lookup failed', 'No se pudieron cargar los reportes.')
   }
 })
 
@@ -826,8 +859,10 @@ app.get('/api/admin/pokemon/catalog', requireAdmin, async (request, response) =>
             card.foil_price,
             normal_inventory.id AS normal_inventory_id,
             normal_inventory.quantity AS normal_quantity,
+            normal_inventory.barcode AS normal_barcode,
             foil_inventory.id AS foil_inventory_id,
-            foil_inventory.quantity AS foil_quantity
+            foil_inventory.quantity AS foil_quantity,
+            foil_inventory.barcode AS foil_barcode
           FROM public.pokemon_cards AS card
           LEFT JOIN public.pokemon_inventory AS normal_inventory
             ON normal_inventory.game = card.game
@@ -863,6 +898,13 @@ app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response)
     : ''
   const foil = request.body?.foil
   const quantity = request.body?.quantity
+  let barcode
+  try {
+    barcode = parseBarcode(request.body?.barcode)
+  } catch (error) {
+    response.status(error.status).json({ error: error.message })
+    return
+  }
   if (
     !uuid ||
     uuid.length > 100 ||
@@ -900,12 +942,12 @@ app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response)
         INSERT INTO public.pokemon_inventory (
           game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
           image_url, mtgjson_id, scryfall_id, rarity, details, variants, market_price,
-          foil_price, foil, quantity
+          foil_price, foil, quantity, barcode
         )
         SELECT
           game, uuid, card_id, name, set_id, set_name, number, tcgplayer_id,
           image_url, mtgjson_id, scryfall_id, rarity, details, variants,
-          market_price, foil_price, $2, $3
+          market_price, foil_price, $2, $3, $4
         FROM public.pokemon_cards
         WHERE game = 'pokemon' AND uuid = $1
           AND (CASE WHEN $2 THEN foil_price ELSE market_price END IS NOT NULL OR $3 = 0)
@@ -925,10 +967,11 @@ app.post('/api/admin/pokemon/inventory', requireAdmin, async (request, response)
           market_price = EXCLUDED.market_price,
           foil_price = EXCLUDED.foil_price,
           quantity = EXCLUDED.quantity,
+          barcode = EXCLUDED.barcode,
           updated_at = CURRENT_TIMESTAMP
-        RETURNING id, uuid, foil, market_price, foil_price, quantity
+        RETURNING id, uuid, foil, market_price, foil_price, quantity, barcode
       `,
-      [uuid, foil, quantity],
+      [uuid, foil, quantity, barcode],
     )
     if (!result.rows[0]) {
       response.status(409).json({ error: 'La variante no tiene precio de referencia disponible en JustTCG.' })
@@ -986,8 +1029,10 @@ app.get('/api/admin/magic/catalog', requireAdmin, async (request, response) => {
             card.foil_price,
             normal_inventory.id AS normal_inventory_id,
             normal_inventory.quantity AS normal_quantity,
+            normal_inventory.barcode AS normal_barcode,
             foil_inventory.id AS foil_inventory_id,
-            foil_inventory.quantity AS foil_quantity
+            foil_inventory.quantity AS foil_quantity,
+            foil_inventory.barcode AS foil_barcode
           FROM public.magic_cards AS card
           LEFT JOIN public.magic_inventory AS normal_inventory
             ON normal_inventory.tcg = card.tcg
@@ -1029,6 +1074,13 @@ app.post('/api/admin/magic/inventory', requireAdmin, async (request, response) =
     : ''
   const foil = request.body?.foil
   const quantity = request.body?.quantity
+  let barcode
+  try {
+    barcode = parseBarcode(request.body?.barcode)
+  } catch (error) {
+    response.status(error.status).json({ error: error.message })
+    return
+  }
   if (
     !externalId ||
     externalId.length > 100 ||
@@ -1068,14 +1120,14 @@ app.post('/api/admin/magic/inventory', requireAdmin, async (request, response) =
           collector_number, series, rarity, mana_cost, type_line, oracle_text,
           power, toughness, colors, color_identity, keywords, image_url,
           image_small_url, image_normal_url, image_large_url, scryfall_uri,
-          released_at, market_price, foil_price, foil, quantity, updated_at
+          released_at, market_price, foil_price, foil, quantity, barcode, updated_at
         )
         SELECT
           tcg, external_id, name, card_name, set_code, expansion, set_name,
           collector_number, series, rarity, mana_cost, type_line, oracle_text,
           power, toughness, colors, color_identity, keywords, image_url,
           image_small_url, image_normal_url, image_large_url, scryfall_uri,
-          released_at, market_price, foil_price, $2, $3, CURRENT_TIMESTAMP
+          released_at, market_price, foil_price, $2, $3, $4, CURRENT_TIMESTAMP
         FROM public.magic_cards
         WHERE tcg = 'Magic'
           AND external_id = $1
@@ -1106,10 +1158,11 @@ app.post('/api/admin/magic/inventory', requireAdmin, async (request, response) =
           market_price = EXCLUDED.market_price,
           foil_price = EXCLUDED.foil_price,
           quantity = EXCLUDED.quantity,
+          barcode = EXCLUDED.barcode,
           updated_at = CURRENT_TIMESTAMP
-        RETURNING id, external_id, foil, market_price, foil_price, quantity
+        RETURNING id, external_id, foil, market_price, foil_price, quantity, barcode
       `,
-      [externalId, foil, quantity],
+      [externalId, foil, quantity, barcode],
     )
     if (!result.rows[0]) {
       response.status(409).json({ error: 'La variante no tiene precio de referencia disponible en Scryfall.' })
@@ -1197,7 +1250,8 @@ app.get('/api/sealed-products', async (request, response) => {
             catalog.description,
             catalog.image_url,
             inventory.price_mxn,
-            inventory.quantity
+            inventory.quantity,
+            inventory.barcode
           FROM public.tcg_sealed_inventory AS inventory
           JOIN public.tcg_sealed_catalog AS catalog ON catalog.id = inventory.catalog_id
           ${whereClause}
@@ -1377,7 +1431,7 @@ app.get('/api/admin/accessories', requireAdmin, async (request, response) => {
       ),
       pool.query(
         `
-          SELECT id, sku, name, description, image_url, price_mxn, quantity, active
+          SELECT id, sku, name, description, image_url, barcode, price_mxn, quantity, active
           FROM public.accessories_inventory AS inventory
           ${whereClause}
           ORDER BY inventory.name, inventory.id
@@ -1404,16 +1458,17 @@ app.post('/api/admin/accessories', requireAdmin, async (request, response) => {
     const result = await pool.query(
       `
         INSERT INTO public.accessories_inventory (
-          sku, name, description, image_url, price_mxn, quantity, active
+          sku, name, description, image_url, barcode, price_mxn, quantity, active
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING id, sku, name, description, image_url, price_mxn, quantity, active
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING id, sku, name, description, image_url, barcode, price_mxn, quantity, active
       `,
       [
         accessory.sku,
         accessory.name,
         accessory.description,
         accessory.imageUrl,
+        accessory.barcode,
         accessory.priceMxn,
         accessory.quantity,
         accessory.active,
@@ -1440,10 +1495,10 @@ app.put('/api/admin/accessories/:id', requireAdmin, async (request, response) =>
     const result = await pool.query(
       `
         UPDATE public.accessories_inventory
-        SET sku = $2, name = $3, description = $4, image_url = $5,
-          price_mxn = $6, quantity = $7, active = $8, updated_at = CURRENT_TIMESTAMP
+        SET sku = $2, name = $3, description = $4, image_url = $5, barcode = $6,
+          price_mxn = $7, quantity = $8, active = $9, updated_at = CURRENT_TIMESTAMP
         WHERE id = $1
-        RETURNING id, sku, name, description, image_url, price_mxn, quantity, active
+        RETURNING id, sku, name, description, image_url, barcode, price_mxn, quantity, active
       `,
       [
         id,
@@ -1451,6 +1506,7 @@ app.put('/api/admin/accessories/:id', requireAdmin, async (request, response) =>
         accessory.name,
         accessory.description,
         accessory.imageUrl,
+        accessory.barcode,
         accessory.priceMxn,
         accessory.quantity,
         accessory.active,
@@ -1531,6 +1587,7 @@ app.get('/api/admin/tcg/catalog', requireAdmin, async (request, response) => {
             inventory.id AS inventory_id,
             inventory.price_mxn,
             inventory.quantity,
+            inventory.barcode,
             inventory.active
           FROM public.tcg_sealed_catalog AS catalog
           LEFT JOIN public.tcg_sealed_inventory AS inventory
@@ -1648,6 +1705,7 @@ app.get('/api/admin/tcg/inventory', requireAdmin, async (_request, response) => 
           catalog.image_url,
           inventory.price_mxn,
           inventory.quantity,
+          inventory.barcode,
           inventory.active
         FROM public.tcg_sealed_inventory AS inventory
         JOIN public.tcg_sealed_catalog AS catalog ON catalog.id = inventory.catalog_id
@@ -1663,21 +1721,22 @@ app.get('/api/admin/tcg/inventory', requireAdmin, async (_request, response) => 
 
 app.post('/api/admin/tcg/inventory', requireAdmin, async (request, response) => {
   try {
-    const { catalogId, priceMxn, quantity } = parseInventoryInput(request.body)
+    const { catalogId, priceMxn, quantity, barcode } = parseInventoryInput(request.body)
     const result = await pool.query(
       `
-        INSERT INTO public.tcg_sealed_inventory (catalog_id, tcg, price_mxn, quantity)
-        SELECT id, tcg, $2, $3
+        INSERT INTO public.tcg_sealed_inventory (catalog_id, tcg, price_mxn, quantity, barcode)
+        SELECT id, tcg, $2, $3, $4
         FROM public.tcg_sealed_catalog
         WHERE id = $1
         ON CONFLICT (catalog_id) DO UPDATE
         SET price_mxn = EXCLUDED.price_mxn,
           quantity = EXCLUDED.quantity,
+          barcode = EXCLUDED.barcode,
           active = TRUE,
           updated_at = CURRENT_TIMESTAMP
-        RETURNING id, catalog_id, tcg, price_mxn, quantity, active
+        RETURNING id, catalog_id, tcg, price_mxn, quantity, barcode, active
       `,
-      [catalogId, priceMxn, quantity],
+      [catalogId, priceMxn, quantity, barcode],
     )
     if (!result.rows[0]) {
       response.status(404).json({ error: 'No se encontró el producto del catálogo.' })

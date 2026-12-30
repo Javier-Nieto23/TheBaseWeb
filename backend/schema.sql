@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS public.magic_inventory (
   external_id VARCHAR(100) NOT NULL,
   name VARCHAR(255) NOT NULL,
   card_name VARCHAR(255),
+  barcode VARCHAR(100),
   set_code VARCHAR(20),
   expansion VARCHAR(20),
   set_name VARCHAR(255),
@@ -34,6 +35,9 @@ CREATE TABLE IF NOT EXISTS public.magic_inventory (
 
 ALTER TABLE public.magic_inventory
 ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE public.magic_inventory
+ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
 
 ALTER TABLE public.magic_inventory
 ADD COLUMN IF NOT EXISTS foil BOOLEAN NOT NULL DEFAULT FALSE;
@@ -139,8 +143,12 @@ CREATE TABLE IF NOT EXISTS public.pokemon_inventory (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   quantity INTEGER NOT NULL DEFAULT 0,
-  foil BOOLEAN NOT NULL DEFAULT FALSE
+  foil BOOLEAN NOT NULL DEFAULT FALSE,
+  barcode VARCHAR(100)
 );
+
+ALTER TABLE public.pokemon_inventory
+ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
 
 ALTER TABLE public.pokemon_cards
   ADD COLUMN IF NOT EXISTS game VARCHAR(30),
@@ -421,6 +429,7 @@ CREATE TABLE IF NOT EXISTS public.tcg_sealed_inventory (
   price_mxn NUMERIC(12, 2) NOT NULL CHECK (price_mxn > 0),
   quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  barcode VARCHAR(100),
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (catalog_id),
@@ -433,18 +442,25 @@ CREATE TABLE IF NOT EXISTS public.tcg_sealed_inventory (
 CREATE INDEX IF NOT EXISTS tcg_sealed_inventory_available_idx
   ON public.tcg_sealed_inventory (active, id);
 
+ALTER TABLE public.tcg_sealed_inventory
+  ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
+
 CREATE TABLE IF NOT EXISTS public.accessories_inventory (
   id BIGSERIAL PRIMARY KEY,
   sku VARCHAR(80) NOT NULL UNIQUE,
   name VARCHAR(255) NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   image_url TEXT,
+  barcode VARCHAR(100),
   price_mxn NUMERIC(12, 2) NOT NULL CHECK (price_mxn > 0),
   quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE public.accessories_inventory
+  ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
 
 CREATE INDEX IF NOT EXISTS accessories_inventory_name_idx
   ON public.accessories_inventory (name);
@@ -695,8 +711,17 @@ CREATE TABLE IF NOT EXISTS public.pos_sale_payments (
   amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
   amount_mxn NUMERIC(12, 2) NOT NULL CHECK (amount_mxn > 0),
   exchange_rate NUMERIC(18, 6),
+  card_last_four VARCHAR(4) CHECK (card_last_four IS NULL OR card_last_four ~ '^[0-9]{4}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE public.pos_sale_payments
+  ADD COLUMN IF NOT EXISTS card_last_four VARCHAR(4);
+
+ALTER TABLE public.pos_sale_payments
+  DROP CONSTRAINT IF EXISTS pos_sale_payments_card_last_four_check,
+  ADD CONSTRAINT pos_sale_payments_card_last_four_check
+    CHECK (card_last_four IS NULL OR card_last_four ~ '^[0-9]{4}$');
 
 CREATE INDEX IF NOT EXISTS pos_sale_payments_sale_idx
   ON public.pos_sale_payments (sale_id);

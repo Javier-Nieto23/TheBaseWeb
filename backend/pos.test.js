@@ -111,6 +111,10 @@ function makePool({
           }],
         }
       }
+      if (sql.includes('SELECT COUNT(*)::int AS total')) {
+        return { rows: [{ total: 0 }] }
+      }
+      if (sql.includes('FROM inventory')) return { rows: [] }
       if (sql.includes('SELECT payments.method')) return { rows: [] }
       return { rows: [] }
     },
@@ -167,16 +171,18 @@ test('POS sale accepts mixed MXN and USD, keeps currency balances separate, and 
         { id: 4, type: 'card', quantity: 1 },
         { id: 8, type: 'accessory', quantity: 1 },
       ],
-      payments: { cash_mxn: 20, cash_usd: 1 },
+      payments: { cash_mxn: 10, cash_usd: 1, card: 10 },
+      cardLastFour: '4821',
       exchangeRateMode: 'banxico',
     },
   )
 
   assert.equal(receipt.totalMxn, '40.00')
   assert.equal(receipt.changeMxn, '0.00')
-  assert.equal(receipt.balanceMxn, '320.00')
+  assert.equal(receipt.balanceMxn, '310.00')
   assert.equal(receipt.balanceUsd, '1.00')
   assert.equal(receipt.exchangeRate, 20)
+  assert.equal(receipt.cardLastFour, '4821')
   assert.ok(pool.statements.some(({ sql }) => (
     sql.includes('UPDATE public.accessories_inventory')
     && sql.includes('quantity = quantity - $1')
@@ -187,6 +193,66 @@ test('POS sale accepts mixed MXN and USD, keeps currency balances separate, and 
     && values[2] === '1.00'
     && values[3] === '20.00'
   )))
+  assert.ok(pool.statements.some(({ sql, values }) => (
+    sql.includes('card_last_four')
+    && values[1] === 'card'
+    && values[5] === '4821'
+  )))
+})
+
+test('card payments require and store exactly four terminal digits', async () => {
+  const pool = makePool({
+    accessoryInventoryRows: [{
+      id: '8',
+      name: 'Sleeves',
+      sku: 'SLV-1',
+      price_mxn: '30.00',
+      quantity: 4,
+    }],
+  })
+  const pos = new PointOfSale({ pool, payments: {} })
+
+  await assert.rejects(
+    pos.createSale(
+      { id: 12, role: 'cashier' },
+      {
+        items: [{ id: 8, type: 'accessory', quantity: 1 }],
+        payments: { card: 30 },
+      },
+    ),
+    (error) => error.status === 400,
+  )
+  assert.equal(pool.statements.length, 0)
+})
+
+test('POS catalog filters TCG categories and includes card numbers in universal search', async () => {
+  const pool = makePool()
+  const pos = new PointOfSale({ pool, payments: {} })
+
+  await pos.listCatalog({ search: '123', category: 'onepiece' })
+  const catalogQueries = pool.statements.filter(({ sql }) => sql.includes('FROM inventory'))
+
+  assert.equal(catalogQueries.length, 2)
+  assert.ok(catalogQueries.every(({ sql }) => sql.includes("inventory.tcg_name ILIKE '%one piece%'")))
+  assert.ok(catalogQueries.every(({ sql }) => sql.includes('inventory.collector_number ILIKE')))
+})
+
+test('sales and reports are scoped to a cashier but visible across cashiers to admins', async () => {
+  const pool = makePool()
+  const pos = new PointOfSale({ pool, payments: {} })
+
+  await pos.listSales({ id: 12, role: 'cashier' })
+  await pos.getReports({ id: 12, role: 'cashier' })
+  await pos.listSales({ id: 1, role: 'admin' })
+
+  const salesQueries = pool.statements.filter(({ sql }) => sql.includes('FROM public.pos_sales AS sales'))
+  assert.deepEqual(salesQueries[0].values, [false, 12])
+  assert.ok(salesQueries[0].sql.includes('card_last_four'))
+  assert.deepEqual(salesQueries[1].values, [true, 1])
+  const cashierPaymentQuery = pool.statements.find(({ sql }) => (
+    sql.includes('FROM public.pos_sale_payments AS payments')
+  ))
+  assert.deepEqual(cashierPaymentQuery.values, [false, 12])
 })
 
 test('POS requires threshold withdrawals before the next sale and leaves the required reserve', async () => {
